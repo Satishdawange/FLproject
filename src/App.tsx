@@ -68,7 +68,13 @@ import { LoginModal } from './components/LoginModal'
 import { GoogleSheetsModal } from './components/GoogleSheetsModal'
 import { AddEntryModal } from './components/AddEntryModal'
 import { ChallanModal } from './components/ChallanModal'
-import { AboutAppModal, DeveloperInfoModal } from './components/InfoModals'
+import {
+  AboutAppModal,
+  DeveloperInfoModal,
+  InstallAppModal,
+  type BeforeInstallPromptEvent,
+} from './components/InfoModals'
+import { Capacitor } from '@capacitor/core'
 import { DailyBreakdownView } from './components/DailyBreakdownView'
 import { WeeklyBreakdownView } from './components/WeeklyBreakdownView'
 import { MonthlyBreakdownView } from './components/MonthlyBreakdownView'
@@ -269,6 +275,26 @@ export default function App() {
   const [showCreateBillModal, setShowCreateBillModal] = useState(false)
   const [showAboutModal, setShowAboutModal] = useState(false)
   const [showDeveloperModal, setShowDeveloperModal] = useState(false)
+  const [showInstallModal, setShowInstallModal] = useState(false)
+  const [deferredInstallPrompt, setDeferredInstallPrompt] = useState<BeforeInstallPromptEvent | null>(null)
+
+  const isWebBrowserOnly = useMemo(() => {
+    if (Capacitor.isNativePlatform()) return false
+    const isStandaloneDisplay =
+      typeof window !== 'undefined' &&
+      (window.matchMedia?.('(display-mode: standalone)').matches ||
+        Boolean((window.navigator as { standalone?: boolean }).standalone))
+    return !isStandaloneDisplay
+  }, [])
+
+  useEffect(() => {
+    const handleBeforeInstallPrompt = (e: Event) => {
+      e.preventDefault()
+      setDeferredInstallPrompt(e as BeforeInstallPromptEvent)
+    }
+    window.addEventListener('beforeinstallprompt', handleBeforeInstallPrompt)
+    return () => window.removeEventListener('beforeinstallprompt', handleBeforeInstallPrompt)
+  }, [])
 
   // Export Menu Popover State
   const [showExportMenu, setShowExportMenu] = useState(false)
@@ -1989,6 +2015,19 @@ export default function App() {
               </div>
             )}
 
+            {/* Web-only Download App button (hidden in APK & installed PWA) */}
+            {isWebBrowserOnly && (
+              <button
+                type="button"
+                className="secondary-btn"
+                onClick={() => setShowInstallModal(true)}
+                title="Download / Install on Android or iOS"
+              >
+                <Download size={14} />
+                <span className="btn-text-responsive">Download</span>
+              </button>
+            )}
+
             {/* About & Developer Info Header Menu Items */}
             <button
               type="button"
@@ -2746,7 +2785,15 @@ export default function App() {
         />
       )}
 
-      {/* About Application & Developer Info Modals */}
+      {/* About Application, Developer Info & Download App Modals */}
+      {showInstallModal && isWebBrowserOnly && (
+        <InstallAppModal
+          onClose={() => setShowInstallModal(false)}
+          deferredPrompt={deferredInstallPrompt}
+          onClearPrompt={() => setDeferredInstallPrompt(null)}
+        />
+      )}
+
       {showAboutModal && (
         <AboutAppModal onClose={() => setShowAboutModal(false)} />
       )}

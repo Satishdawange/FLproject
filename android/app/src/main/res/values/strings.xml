@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Satish Support</string>
+    <string name="title_activity_main">Satish Support</string>
+    <string name="package_name">com.satish.servicenow</string>
+    <string name="custom_url_scheme">com.satish.servicenow</string>
+</resources>
