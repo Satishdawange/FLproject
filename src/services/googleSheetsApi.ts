@@ -33,6 +33,9 @@ async function callGoogleScript<T>(url: string, payload: Record<string, unknown>
     throw new Error('Please configure a valid Google Apps Script Web App URL.')
   }
 
+  const controller = new AbortController()
+  const timeoutId = setTimeout(() => controller.abort(), 20000)
+
   try {
     const response = await fetch(url, {
       method: 'POST',
@@ -40,6 +43,7 @@ async function callGoogleScript<T>(url: string, payload: Record<string, unknown>
         'Content-Type': 'text/plain;charset=utf-8',
       },
       body: JSON.stringify(payload),
+      signal: controller.signal,
     })
 
     if (!response.ok) {
@@ -49,11 +53,18 @@ async function callGoogleScript<T>(url: string, payload: Record<string, unknown>
     const data = await response.json()
     return data as ApiResponse<T>
   } catch (err: unknown) {
-    const errorMsg = err instanceof Error ? err.message : String(err)
+    const isAbort = err instanceof Error && err.name === 'AbortError'
+    const errorMsg = isAbort
+      ? 'Google Sheets request timed out after 20s.'
+      : err instanceof Error
+        ? err.message
+        : String(err)
     return {
       success: false,
       error: errorMsg,
     }
+  } finally {
+    clearTimeout(timeoutId)
   }
 }
 

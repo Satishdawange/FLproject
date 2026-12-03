@@ -385,9 +385,11 @@ export default function App() {
   }
 
   // Sync / Fetch data from Google Sheets (defaults to activeSheetUrl)
+  const syncInFlightRef = useRef(false)
   const handleSyncWithGoogleSheets = useCallback(
     async (targetUrl = activeSheetUrl) => {
-      if (!targetUrl) return
+      if (!targetUrl || syncInFlightRef.current) return
+      syncInFlightRef.current = true
       setSyncing(true)
       setSyncStatus('Fetching records & bills from Google Sheet...')
 
@@ -452,6 +454,7 @@ export default function App() {
       } catch (err) {
         setSyncStatus(`Sync error: ${err instanceof Error ? err.message : String(err)}`)
       } finally {
+        syncInFlightRef.current = false
         setSyncing(false)
         setTimeout(() => setSyncStatus(null), 4000)
       }
@@ -1749,26 +1752,26 @@ export default function App() {
       styles: { fontSize: 7, cellPadding: 2, overflow: 'linebreak' },
       columnStyles: isAdmin
         ? {
-            0: { cellWidth: 18 },
-            1: { cellWidth: 24 },
-            2: { cellWidth: 24 },
-            3: { cellWidth: 22 },
-            4: { cellWidth: 16 },
-            5: { cellWidth: 16 },
-            6: { cellWidth: 16 },
-            7: { cellWidth: 18 },
-            8: { cellWidth: 28, halign: 'right' },
-          }
+          0: { cellWidth: 18 },
+          1: { cellWidth: 24 },
+          2: { cellWidth: 24 },
+          3: { cellWidth: 22 },
+          4: { cellWidth: 16 },
+          5: { cellWidth: 16 },
+          6: { cellWidth: 16 },
+          7: { cellWidth: 18 },
+          8: { cellWidth: 28, halign: 'right' },
+        }
         : {
-            0: { cellWidth: 18 },
-            1: { cellWidth: 32 },
-            2: { cellWidth: 32 },
-            3: { cellWidth: 26 },
-            4: { cellWidth: 20 },
-            5: { cellWidth: 18 },
-            6: { cellWidth: 18 },
-            7: { cellWidth: 18 },
-          },
+          0: { cellWidth: 18 },
+          1: { cellWidth: 32 },
+          2: { cellWidth: 32 },
+          3: { cellWidth: 26 },
+          4: { cellWidth: 20 },
+          5: { cellWidth: 18 },
+          6: { cellWidth: 18 },
+          7: { cellWidth: 18 },
+        },
     })
 
     doc.save(`satish-servicenow-support-report-${today}.pdf`)
@@ -2392,110 +2395,110 @@ export default function App() {
             {/* Filter controls */}
             {activeView !== 'analytics' && activeView !== 'bills' && activeView !== 'my-bills' && activeView !== 'my-invoices' && (
               <div className="toolbar-actions">
-              {/* Period dropdown */}
-              <select
-                className="period-select"
-                value={period}
-                onChange={(e) => setPeriod(e.target.value as typeof period)}
-              >
-                <option value="All time">All Time</option>
-                <option value="Today">Today</option>
-                <option value="This week">This Week</option>
-                <option value="This month">This Month</option>
-                <option value="Custom">Custom Range</option>
-              </select>
-
-              {/* Custom Date Range inputs */}
-              {period === 'Custom' && (
-                <div style={{ display: 'flex', gap: '4px', alignItems: 'center' }}>
-                  <input
-                    type="date"
-                    className="period-select"
-                    value={customStartDate}
-                    onChange={(e) => setCustomStartDate(e.target.value)}
-                  />
-                  <span style={{ fontSize: '11px', color: '#88948c' }}>to</span>
-                  <input
-                    type="date"
-                    className="period-select"
-                    value={customEndDate}
-                    onChange={(e) => setCustomEndDate(e.target.value)}
-                  />
-                </div>
-              )}
-
-              {/* Client filter: dropdown with search option OR string search input */}
-              {!isClientSearchMode ? (
+                {/* Period dropdown */}
                 <select
-                  className="client-select"
-                  value={selectedClient}
-                  onChange={(e) => handleClientSelectChange(e.target.value)}
+                  className="period-select"
+                  value={period}
+                  onChange={(e) => setPeriod(e.target.value as typeof period)}
                 >
-                  <option value="All clients">All Clients ({clientsList.length})</option>
-                  {clientsList.map((c) => (
-                    <option key={c} value={c}>
-                      {c}
-                    </option>
-                  ))}
-                  <option value="__search__">🔍 Search client by name...</option>
+                  <option value="All time">All Time</option>
+                  <option value="Today">Today</option>
+                  <option value="This week">This Week</option>
+                  <option value="This month">This Month</option>
+                  <option value="Custom">Custom Range</option>
                 </select>
-              ) : (
-                <div className="filter-inline-search">
-                  <Search size={14} />
-                  <input
-                    type="text"
-                    placeholder="Type client name..."
-                    value={clientSearchText}
-                    onChange={(e) => setClientSearchText(e.target.value)}
-                    autoFocus
-                  />
-                  <button
-                    type="button"
-                    className="clear-search-btn"
-                    onClick={handleResetClientSearch}
-                    title="Back to dropdown"
-                  >
-                    <X size={13} />
-                  </button>
-                </div>
-              )}
 
-              {/* Project filter: dropdown with search option OR string search input */}
-              {!isProjectSearchMode ? (
-                <select
-                  className="client-select"
-                  value={selectedProject}
-                  onChange={(e) => handleProjectSelectChange(e.target.value)}
-                >
-                  <option value="All projects">All Projects ({projectsList.length})</option>
-                  {projectsList.map((p) => (
-                    <option key={p} value={p}>
-                      {p}
-                    </option>
-                  ))}
-                  <option value="__search__">🔍 Search project by name...</option>
-                </select>
-              ) : (
-                <div className="filter-inline-search">
-                  <Search size={14} />
-                  <input
-                    type="text"
-                    placeholder="Type project name..."
-                    value={projectSearchText}
-                    onChange={(e) => setProjectSearchText(e.target.value)}
-                    autoFocus
-                  />
-                  <button
-                    type="button"
-                    className="clear-search-btn"
-                    onClick={handleResetProjectSearch}
-                    title="Back to dropdown"
+                {/* Custom Date Range inputs */}
+                {period === 'Custom' && (
+                  <div style={{ display: 'flex', gap: '4px', alignItems: 'center' }}>
+                    <input
+                      type="date"
+                      className="period-select"
+                      value={customStartDate}
+                      onChange={(e) => setCustomStartDate(e.target.value)}
+                    />
+                    <span style={{ fontSize: '11px', color: '#88948c' }}>to</span>
+                    <input
+                      type="date"
+                      className="period-select"
+                      value={customEndDate}
+                      onChange={(e) => setCustomEndDate(e.target.value)}
+                    />
+                  </div>
+                )}
+
+                {/* Client filter: dropdown with search option OR string search input */}
+                {!isClientSearchMode ? (
+                  <select
+                    className="client-select"
+                    value={selectedClient}
+                    onChange={(e) => handleClientSelectChange(e.target.value)}
                   >
-                    <X size={13} />
-                  </button>
-                </div>
-              )}
-            </div>
+                    <option value="All clients">All Clients ({clientsList.length})</option>
+                    {clientsList.map((c) => (
+                      <option key={c} value={c}>
+                        {c}
+                      </option>
+                    ))}
+                    <option value="__search__">🔍 Search client by name...</option>
+                  </select>
+                ) : (
+                  <div className="filter-inline-search">
+                    <Search size={14} />
+                    <input
+                      type="text"
+                      placeholder="Type client name..."
+                      value={clientSearchText}
+                      onChange={(e) => setClientSearchText(e.target.value)}
+                      autoFocus
+                    />
+                    <button
+                      type="button"
+                      className="clear-search-btn"
+                      onClick={handleResetClientSearch}
+                      title="Back to dropdown"
+                    >
+                      <X size={13} />
+                    </button>
+                  </div>
+                )}
+
+                {/* Project filter: dropdown with search option OR string search input */}
+                {!isProjectSearchMode ? (
+                  <select
+                    className="client-select"
+                    value={selectedProject}
+                    onChange={(e) => handleProjectSelectChange(e.target.value)}
+                  >
+                    <option value="All projects">All Projects ({projectsList.length})</option>
+                    {projectsList.map((p) => (
+                      <option key={p} value={p}>
+                        {p}
+                      </option>
+                    ))}
+                    <option value="__search__">🔍 Search project by name...</option>
+                  </select>
+                ) : (
+                  <div className="filter-inline-search">
+                    <Search size={14} />
+                    <input
+                      type="text"
+                      placeholder="Type project name..."
+                      value={projectSearchText}
+                      onChange={(e) => setProjectSearchText(e.target.value)}
+                      autoFocus
+                    />
+                    <button
+                      type="button"
+                      className="clear-search-btn"
+                      onClick={handleResetProjectSearch}
+                      title="Back to dropdown"
+                    >
+                      <X size={13} />
+                    </button>
+                  </div>
+                )}
+              </div>
             )}
           </section>
 
@@ -2994,28 +2997,28 @@ export default function App() {
           onAcceptRequest={
             isAdmin
               ? async (b) => {
-                  await handleAcceptPaymentRequest(b)
-                  setActiveModalBill(null)
-                }
+                await handleAcceptPaymentRequest(b)
+                setActiveModalBill(null)
+              }
               : undefined
           }
           onRejectRequest={
             isAdmin
               ? async (b) => {
-                  await handleRejectPaymentRequest(b)
-                  setActiveModalBill(null)
-                }
+                await handleRejectPaymentRequest(b)
+                setActiveModalBill(null)
+              }
               : undefined
           }
           onSaveBill={
             isAdmin
               ? async (updated) => {
-                  const ok = await handleUpdateBill(updated)
-                  if (ok) {
-                    setActiveModalBill(updated)
-                  }
-                  return ok
+                const ok = await handleUpdateBill(updated)
+                if (ok) {
+                  setActiveModalBill(updated)
                 }
+                return ok
+              }
               : undefined
           }
         />

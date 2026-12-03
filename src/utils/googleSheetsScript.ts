@@ -109,8 +109,7 @@ function handleRequest(params) {
 /**
  * Initializes the sheet with Users tab and default accounts if missing
  */
-function initSheet() {
-  var ss = SpreadsheetApp.getActiveSpreadsheet();
+function ensureUsersSheet(ss) {
   var userSheet = ss.getSheetByName('Users');
   if (!userSheet) {
     userSheet = ss.insertSheet('Users', 0);
@@ -127,6 +126,12 @@ function initSheet() {
     userSheet.appendRow(['admin', 'admin123', 'admin', 'Satish Gaikwad', new Date().toISOString()]);
     userSheet.appendRow(['viewer', 'view123', 'read', 'Client Viewer', new Date().toISOString()]);
   }
+  return userSheet;
+}
+
+function initSheet() {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  ensureUsersSheet(ss);
   ensureSingleSessionsTab(ss);
 }
 
@@ -134,8 +139,7 @@ function initSheet() {
  * Validates user credentials against the 'Users' tab
  */
 function handleLogin(ss, username, password) {
-  initSheet();
-  var userSheet = ss.getSheetByName('Users');
+  var userSheet = ensureUsersSheet(ss);
   var data = userSheet.getDataRange().getValues();
 
   var cleanUser = String(username || '').trim().toLowerCase();
@@ -166,8 +170,7 @@ function handleLogin(ss, username, password) {
  * Returns all registered users from the Users tab
  */
 function handleGetUsers(ss) {
-  initSheet();
-  var userSheet = ss.getSheetByName('Users');
+  var userSheet = ensureUsersSheet(ss);
   var data = userSheet.getDataRange().getValues();
   var users = [];
 
@@ -233,46 +236,65 @@ function createSessionsSheet(ss) {
  * (renaming it to 'sessions') and deletes all previous monthly session tabs.
  */
 function ensureSingleSessionsTab(ss) {
-  var tz = ss.getSpreadsheetTimeZone() || 'Asia/Kolkata';
-  var currentMonthKey = Utilities.formatDate(new Date(), tz, 'yyyy-MM');
+  var existingSessions = ss.getSheetByName('sessions');
   var sheets = ss.getSheets();
-  var sessionsSheet = ss.getSheetByName('sessions');
+  var hasMonthTab = false;
+  for (var m = 0; m < sheets.length; m++) {
+    if (/^[0-9]{4}-[0-9]{1,2}$/.test(sheets[m].getName().trim())) {
+      hasMonthTab = true;
+      break;
+    }
+  }
+  if (existingSessions && !hasMonthTab) {
+    return existingSessions;
+  }
 
-  // Also check case-insensitively for 'Sessions' if exact 'sessions' doesn't exist
-  if (!sessionsSheet) {
-    for (var i = 0; i < sheets.length; i++) {
-      if (sheets[i].getName().trim().toLowerCase() === 'sessions') {
-        sheets[i].setName('sessions');
-        sessionsSheet = sheets[i];
-        break;
+  var lock = LockService.getScriptLock();
+  var gotLock = lock.tryLock(5000);
+  try {
+    var tz = ss.getSpreadsheetTimeZone() || 'Asia/Kolkata';
+    var currentMonthKey = Utilities.formatDate(new Date(), tz, 'yyyy-MM');
+    sheets = ss.getSheets();
+    var sessionsSheet = ss.getSheetByName('sessions');
+
+    // Also check case-insensitively for 'Sessions' if exact 'sessions' doesn't exist
+    if (!sessionsSheet) {
+      for (var i = 0; i < sheets.length; i++) {
+        if (sheets[i].getName().trim().toLowerCase() === 'sessions') {
+          sheets[i].setName('sessions');
+          sessionsSheet = sheets[i];
+          break;
+        }
       }
     }
-  }
 
-  // If 'sessions' still doesn't exist, rename current month tab (e.g. "2026-12") to 'sessions'
-  if (!sessionsSheet) {
-    var currentMonthSheet = ss.getSheetByName(currentMonthKey);
-    if (currentMonthSheet) {
-      currentMonthSheet.setName('sessions');
-      sessionsSheet = currentMonthSheet;
-    } else {
-      sessionsSheet = createSessionsSheet(ss);
-    }
-  }
-
-  // Delete all remaining monthly tabs matching YYYY-MM (e.g. 2026-10, 2026-11, etc.)
-  var refreshedSheets = ss.getSheets();
-  for (var j = 0; j < refreshedSheets.length; j++) {
-    var s = refreshedSheets[j];
-    var sName = s.getName().trim();
-    if (/^[0-9]{4}-[0-9]{1,2}$/.test(sName) && sName.toLowerCase() !== 'sessions') {
-      if (ss.getSheets().length > 1) {
-        ss.deleteSheet(s);
+    // If 'sessions' still doesn't exist, rename current month tab (e.g. "2026-12") to 'sessions'
+    if (!sessionsSheet) {
+      var currentMonthSheet = ss.getSheetByName(currentMonthKey);
+      if (currentMonthSheet) {
+        currentMonthSheet.setName('sessions');
+        sessionsSheet = currentMonthSheet;
+      } else {
+        sessionsSheet = createSessionsSheet(ss);
       }
     }
-  }
 
-  return sessionsSheet;
+    // Delete all remaining monthly tabs matching YYYY-MM (e.g. 2026-10, 2026-11, etc.)
+    var refreshedSheets = ss.getSheets();
+    for (var j = 0; j < refreshedSheets.length; j++) {
+      var s = refreshedSheets[j];
+      var sName = s.getName().trim();
+      if (/^[0-9]{4}-[0-9]{1,2}$/.test(sName) && sName.toLowerCase() !== 'sessions') {
+        if (ss.getSheets().length > 1) {
+          ss.deleteSheet(s);
+        }
+      }
+    }
+
+    return sessionsSheet;
+  } finally {
+    if (gotLock) lock.releaseLock();
+  }
 }
 
 /**
