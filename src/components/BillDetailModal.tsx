@@ -47,7 +47,7 @@ export function generateBillStatementPdf(bill: BillItem, isCustomerView = false)
 
   doc.setFontSize(9)
   doc.setFont('helvetica', 'normal')
-  doc.text('WORK CHALLAN BILL STATEMENT', 14, 20, { maxWidth: 110 })
+  doc.text('WORK BILL STATEMENT', 14, 20, { maxWidth: 110 })
 
   doc.setFontSize(8.5)
   doc.text(`Bill ID: ${bill.billId}`, 196, 14, { align: 'right' })
@@ -371,7 +371,7 @@ export const BillDetailModal: React.FC<BillDetailModalProps> = ({
                 </span>
               )}
             </div>
-            <h2>Work Challan &amp; Bill Statement</h2>
+            <h2>Work Bill Statement</h2>
           </div>
           <button className="icon-btn" onClick={onClose} title="Close statement">
             <X size={18} />
@@ -472,7 +472,7 @@ export const BillDetailModal: React.FC<BillDetailModalProps> = ({
           {/* READ ONLY BILL DETAILS SECTION */}
           <div className="bill-section-card">
             <h4 style={{ margin: '0 0 12px', fontSize: '12.5px', color: '#1a2a20', textTransform: 'uppercase', letterSpacing: '0.5px' }}>
-              Itemized Challan &amp; Project Specifications
+              Itemized Bill &amp; Project Specifications
             </h4>
 
             <div className="bill-specs-grid">
@@ -966,7 +966,7 @@ export const BillDetailModal: React.FC<BillDetailModalProps> = ({
             type="button"
             className="secondary-btn"
             onClick={() => generateBillStatementPdf(bill)}
-            title="Export complete work challan statement"
+            title="Export complete work bill statement"
           >
             <Download size={14} /> Download Bill Statement (PDF)
           </button>

@@ -530,7 +530,7 @@ export const GoogleSheetsModal: React.FC<GoogleSheetsModalProps> = ({
                         <td><code>viewer</code></td>
                         <td><code>view123</code></td>
                         <td><span className="badge-pill read">read</span></td>
-                        <td>Read-Only (Inspect, Filter, Export Challan)</td>
+                        <td>Read-Only (Inspect, Filter, Export Bill)</td>
                       </tr>
                     </tbody>
                   </table>
@@ -540,10 +540,10 @@ export const GoogleSheetsModal: React.FC<GoogleSheetsModalProps> = ({
               <div className="schema-card" style={{ marginTop: '16px' }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '8px' }}>
                   <FileSpreadsheet size={18} color="#0f6b61" />
-                  <strong>2. Monthly Tabs (e.g. 2026-10, 2026-11)</strong>
+                  <strong>2. Single Tab: <code>sessions</code> (Max 990 Rows Rolling)</strong>
                 </div>
                 <p style={{ fontSize: '12px', color: '#57655d', margin: '0 0 10px' }}>
-                  Whenever a session is logged, a monthly tab (<code>YYYY-MM</code>) is automatically created with styled headers:
+                  All work sessions are stored in a single <code>sessions</code> tab. When the tab reaches 990 rows, the oldest entry is automatically deleted before adding each new session:
                 </p>
                 <div className="schema-pills-row">
                   <span className="col-pill">Session ID</span>

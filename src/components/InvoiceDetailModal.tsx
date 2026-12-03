@@ -223,7 +223,7 @@ export const InvoiceDetailModal: React.FC<InvoiceDetailModalProps> = ({
               <span
                 className="invoice-chip ref-bill"
                 onClick={onOpenBillStatement}
-                title="Click to view underlying work challan bill"
+                title="Click to view underlying work bill"
               >
                 <strong>Ref Bill:</strong> {refBillNo}
                 {onOpenBillStatement && <ExternalLink size={11} style={{ marginLeft: '4px' }} />}
@@ -321,7 +321,7 @@ export const InvoiceDetailModal: React.FC<InvoiceDetailModalProps> = ({
                       Scope: {formatBillingPeriod(bill.selectedPeriod)} • Projects: {bill.project}
                     </small>
                     <small style={{ color: '#0f6b61', fontWeight: 600 }}>
-                      Underlying Challan ID: {refBillNo}
+                      Underlying Bill ID: {refBillNo}
                     </small>
                   </td>
                   <td style={{ textAlign: 'center' }}>
@@ -398,7 +398,7 @@ export const InvoiceDetailModal: React.FC<InvoiceDetailModalProps> = ({
               type="button"
               className="secondary-btn"
               onClick={onOpenBillStatement}
-              title="Open full itemized work challan statement"
+              title="Open full itemized work bill statement"
             >
               <FileText size={14} /> View Reference Bill Statement
             </button>

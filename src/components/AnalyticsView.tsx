@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react'
+import React, { useState, useMemo, useEffect } from 'react'
 import {
   PieChart,
   TrendingUp,
@@ -13,6 +13,7 @@ import {
 } from 'lucide-react'
 import type { SessionEntry, BillItem } from '../types'
 import { formatMinutes, formatRupees } from '../utils/calculations'
+import { googleSheetsApi } from '../services/googleSheetsApi'
 
 interface AnalyticsViewProps {
   entries: SessionEntry[]
@@ -20,6 +21,8 @@ interface AnalyticsViewProps {
   availableClients: string[]
   availableProjects: string[]
   bills?: BillItem[]
+  activeSheetUrl?: string
+  isConnected?: boolean
 }
 
 const PALETTE = [
@@ -41,13 +44,15 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
   availableClients,
   availableProjects,
   bills = [],
+  activeSheetUrl = '',
+  isConnected = false,
 }) => {
   const isAdmin = userRole === 'admin'
 
-  // --- FILTERS STATE ---
+  // --- FILTERS STATE (default: Last 7 Days to minimize initial data fetched) ---
   const [periodFilter, setPeriodFilter] = useState<
     'all' | '7days' | '30days' | 'this_month' | 'last_month' | 'custom'
-  >('all')
+  >('7days')
   const [customStart, setCustomStart] = useState('')
   const [customEnd, setCustomEnd] = useState('')
   const [selectedClient, setSelectedClient] = useState<string>('all')
@@ -56,13 +61,82 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
   const [hoveredBarIndex, setHoveredBarIndex] = useState<number | null>(null)
   const [hoveredDonutIndex, setHoveredDonutIndex] = useState<number | null>(null)
   const [breakdownTab, setBreakdownTab] = useState<'clients' | 'projects'>('clients')
+  const [remoteEntries, setRemoteEntries] = useState<SessionEntry[] | null>(null)
+  const [loadingAnalytics, setLoadingAnalytics] = useState(false)
+
+  // Compute startDate/endDate for the active timeframe so we only fetch matching data
+  const dateRangeForApi = useMemo(() => {
+    const today = new Date()
+    const fmt = (d: Date) => {
+      const y = d.getFullYear()
+      const m = String(d.getMonth() + 1).padStart(2, '0')
+      const day = String(d.getDate()).padStart(2, '0')
+      return `${y}-${m}-${day}`
+    }
+    const todayStr = fmt(today)
+
+    if (periodFilter === '7days') {
+      const d = new Date(today)
+      d.setDate(d.getDate() - 7)
+      return { startDate: fmt(d), endDate: todayStr }
+    }
+    if (periodFilter === '30days') {
+      const d = new Date(today)
+      d.setDate(d.getDate() - 30)
+      return { startDate: fmt(d), endDate: todayStr }
+    }
+    if (periodFilter === 'this_month') {
+      const start = new Date(today.getFullYear(), today.getMonth(), 1)
+      return { startDate: fmt(start), endDate: todayStr }
+    }
+    if (periodFilter === 'last_month') {
+      const start = new Date(today.getFullYear(), today.getMonth() - 1, 1)
+      const end = new Date(today.getFullYear(), today.getMonth(), 0)
+      return { startDate: fmt(start), endDate: fmt(end) }
+    }
+    if (periodFilter === 'custom') {
+      return { startDate: customStart || undefined, endDate: customEnd || undefined }
+    }
+    return { startDate: undefined, endDate: undefined }
+  }, [periodFilter, customStart, customEnd])
+
+  // Fetch analytics data from Google Sheets whenever timeframe changes
+  useEffect(() => {
+    if (!isConnected || !activeSheetUrl) {
+      setRemoteEntries(null)
+      return
+    }
+    let cancelled = false
+    setLoadingAnalytics(true)
+    googleSheetsApi
+      .fetchEntries(activeSheetUrl, {
+        startDate: dateRangeForApi.startDate,
+        endDate: dateRangeForApi.endDate,
+      })
+      .then((res) => {
+        if (!cancelled && res.success && Array.isArray(res.entries)) {
+          setRemoteEntries(res.entries)
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setRemoteEntries(null)
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingAnalytics(false)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [activeSheetUrl, isConnected, dateRangeForApi])
+
+  const sourceEntries = remoteEntries ?? entries
 
   // --- DATE RANGES LOGIC ---
   const filteredEntries = useMemo(() => {
     const today = new Date()
     const todayStr = today.toISOString().split('T')[0]
 
-    return entries.filter((e) => {
+    return sourceEntries.filter((e) => {
       // 1. Period Filter
       if (periodFilter === '7days') {
         const d = new Date()
@@ -102,7 +176,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
 
       return true
     })
-  }, [entries, periodFilter, customStart, customEnd, selectedClient, selectedProject])
+  }, [sourceEntries, periodFilter, customStart, customEnd, selectedClient, selectedProject])
 
   // --- OVERALL KPI TOTALS ---
   const totals = useMemo(() => {
@@ -400,15 +474,29 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
   }, [clientBreakdown, totals.effectiveMinutes])
 
   const isAnyFilterActive =
-    periodFilter !== 'all' || selectedClient !== 'all' || selectedProject !== 'all'
+    periodFilter !== '7days' || selectedClient !== 'all' || selectedProject !== 'all'
 
   const resetFilters = () => {
-    setPeriodFilter('all')
+    setPeriodFilter('7days')
     setSelectedClient('all')
     setSelectedProject('all')
     setCustomStart('')
     setCustomEnd('')
   }
+
+  const timeframeLabel = useMemo(() => {
+    if (periodFilter === '7days') return 'Last 7 Days'
+    if (periodFilter === '30days') return 'Last 30 Days'
+    if (periodFilter === 'this_month') return 'This Month'
+    if (periodFilter === 'last_month') return 'Last Month'
+    if (periodFilter === 'custom') {
+      if (customStart && customEnd) return `Custom (${customStart} to ${customEnd})`
+      if (customStart) return `Custom (From ${customStart})`
+      if (customEnd) return `Custom (Until ${customEnd})`
+      return 'Custom Date Range'
+    }
+    return 'All Time'
+  }, [periodFilter, customStart, customEnd])
 
   return (
     <div className="analytics-container">
@@ -518,9 +606,41 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
           {/* Active Filter Indicators */}
           <div className="analytics-filter-summary">
             <span>
-              Showing <b>{filteredEntries.length}</b> of {entries.length} sessions
+              {loadingAnalytics ? (
+                'Loading analytics data...'
+              ) : (
+                <>
+                  Showing <b>{filteredEntries.length}</b> of {sourceEntries.length} sessions
+                </>
+              )}
             </span>
           </div>
+        </div>
+
+        {/* Highlighted Active Filter Summary Sentence */}
+        <div
+          style={{
+            marginTop: '12px',
+            padding: '10px 14px',
+            background: 'linear-gradient(90deg, #eef8f5 0%, #f6fbf9 100%)',
+            borderLeft: '3px solid #0f6b61',
+            borderRadius: '8px',
+            fontSize: '13px',
+            color: '#1b3127',
+            lineHeight: 1.5,
+          }}
+        >
+          Analytics charts are currently filtered by <b>Timeframe:</b>{' '}
+          <span style={{ color: '#0f6b61', fontWeight: 700 }}>{timeframeLabel}</span>,{' '}
+          <b>Client:</b>{' '}
+          <span style={{ color: '#0f6b61', fontWeight: 700 }}>
+            {selectedClient === 'all' ? 'All Clients' : selectedClient}
+          </span>
+          , and <b>Project:</b>{' '}
+          <span style={{ color: '#0f6b61', fontWeight: 700 }}>
+            {selectedProject === 'all' ? 'All Projects' : selectedProject}
+          </span>
+          .
         </div>
       </div>
 
@@ -575,7 +695,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
                     padding: '2px 6px',
                     borderRadius: '4px',
                   }}
-                  title="October 2026+ challan bills awaiting settlement"
+                  title="October 2026+ bills awaiting settlement"
                 >
                   {isAdmin ? 'Due: ' : 'Pending Due: '}{formatRupees(settlementMetrics.totalPendingDue)}
                 </span>

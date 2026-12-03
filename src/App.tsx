@@ -26,6 +26,9 @@ import {
   Receipt,
   Percent,
   Bell,
+  Pencil,
+  Info,
+  Code2,
 } from 'lucide-react'
 
 import * as XLSX from 'xlsx'
@@ -65,6 +68,7 @@ import { LoginModal } from './components/LoginModal'
 import { GoogleSheetsModal } from './components/GoogleSheetsModal'
 import { AddEntryModal } from './components/AddEntryModal'
 import { ChallanModal } from './components/ChallanModal'
+import { AboutAppModal, DeveloperInfoModal } from './components/InfoModals'
 import { DailyBreakdownView } from './components/DailyBreakdownView'
 import { WeeklyBreakdownView } from './components/WeeklyBreakdownView'
 import { MonthlyBreakdownView } from './components/MonthlyBreakdownView'
@@ -209,7 +213,7 @@ export default function App() {
     return 'ledger'
   })
   const [mobileNavOpen, setMobileNavOpen] = useState(false)
-  const [period, setPeriod] = useState<'All time' | 'Today' | 'This week' | 'This month' | 'Custom'>('This month')
+  const [period, setPeriod] = useState<'All time' | 'Today' | 'This week' | 'This month' | 'Custom'>('This week')
   // Client filter states
   const [selectedClient, setSelectedClient] = useState('All clients')
   const [isClientSearchMode, setIsClientSearchMode] = useState(false)
@@ -260,8 +264,11 @@ export default function App() {
 
   // Modals
   const [showAddModal, setShowAddModal] = useState(false)
+  const [editingEntry, setEditingEntry] = useState<SessionEntry | null>(null)
   const [showSheetModal, setShowSheetModal] = useState(false)
-  const [showChallanModal, setShowChallanModal] = useState(false)
+  const [showCreateBillModal, setShowCreateBillModal] = useState(false)
+  const [showAboutModal, setShowAboutModal] = useState(false)
+  const [showDeveloperModal, setShowDeveloperModal] = useState(false)
 
   // Export Menu Popover State
   const [showExportMenu, setShowExportMenu] = useState(false)
@@ -280,9 +287,18 @@ export default function App() {
   }, [showExportMenu])
 
 
-  // Async Status
+  // Async Status & 10-Record Pagination
+  const PAGE_SIZE = 10
   const [syncing, setSyncing] = useState(false)
   const [syncStatus, setSyncStatus] = useState<string | null>(null)
+  const [entriesPage, setEntriesPage] = useState(1)
+  const [entriesTotalCount, setEntriesTotalCount] = useState(0)
+  const [entriesHasMore, setEntriesHasMore] = useState(false)
+  const [loadingEntriesPage, setLoadingEntriesPage] = useState(false)
+  const [billsPage, setBillsPage] = useState(1)
+  const [billsTotalCount, setBillsTotalCount] = useState(0)
+  const [billsHasMore, setBillsHasMore] = useState(false)
+  const [loadingBillsPage, setLoadingBillsPage] = useState(false)
   const [savingEntry, setSavingEntry] = useState(false)
 
   // Notifications & Payment Request Drawer State
@@ -350,13 +366,13 @@ export default function App() {
       setSyncStatus('Fetching records & bills from Google Sheet...')
 
       try {
-        // Fetch connection ping, entries, bills, registered users, and notifications concurrently
+        // Fetch connection ping, first 10 entries, first 10 bills, registered users, and first 10 notifications concurrently
         const [pingRes, res, billsRes, usersRes, notifsRes] = await Promise.all([
           googleSheetsApi.testConnection(targetUrl).catch(() => null),
-          googleSheetsApi.fetchEntries(targetUrl),
-          googleSheetsApi.getBills(targetUrl).catch(() => ({ success: false, bills: [] })),
+          googleSheetsApi.fetchEntries(targetUrl, { limit: PAGE_SIZE, offset: 0 }),
+          googleSheetsApi.getBills(targetUrl, { limit: PAGE_SIZE, offset: 0 }).catch(() => ({ success: false, bills: [] })),
           googleSheetsApi.getUsers(targetUrl).catch(() => ({ success: false, users: [] })),
-          googleSheetsApi.getNotifications(targetUrl).catch(() => ({ success: false, notifications: [] })),
+          googleSheetsApi.getNotifications(targetUrl, undefined, { limit: PAGE_SIZE, offset: 0 }).catch(() => ({ success: false, notifications: [] })),
         ])
 
         const liveTitle = pingRes?.sheetName || res.sheetName
@@ -376,9 +392,15 @@ export default function App() {
 
         if (res.success && Array.isArray(res.entries)) {
           saveEntriesCache(res.entries, targetUrl)
+          setEntriesPage(1)
+          setEntriesTotalCount(res.totalCount ?? res.entries.length)
+          setEntriesHasMore(Boolean(res.hasMore))
 
           if (billsRes && billsRes.success && Array.isArray(billsRes.bills)) {
             saveBillsCache(billsRes.bills, targetUrl)
+            setBillsPage(1)
+            setBillsTotalCount((billsRes as { totalCount?: number }).totalCount ?? billsRes.bills.length)
+            setBillsHasMore(Boolean((billsRes as { hasMore?: boolean }).hasMore))
           }
 
           const updatedConfig: SheetConfig = {
@@ -390,11 +412,13 @@ export default function App() {
           setSheetConfig(updatedConfig)
           localStorage.setItem('fl_sheet_config', JSON.stringify(updatedConfig))
           const label = liveTitle || 'Google Sheet'
+          const totalEntries = res.totalCount ?? res.entries.length
           const billsCount = billsRes && Array.isArray(billsRes.bills) ? billsRes.bills.length : bills.length
-          if (res.entries.length === 0 && pingRes?.sheets && pingRes.sheets.some((s: string) => /^[0-9]{4}-[0-9]{1,2}$/.test(s.trim()))) {
+          const totalBills = (billsRes as { totalCount?: number })?.totalCount ?? billsCount
+          if (res.entries.length === 0 && pingRes?.sheets && pingRes.sheets.some((s: string) => s.trim().toLowerCase() === 'sessions' || /^[0-9]{4}-[0-9]{1,2}$/.test(s.trim()))) {
             setSyncStatus(`Connected to "${label}", but 0 entries returned. Please redeploy Apps Script (Deploy > Manage deployments > Edit > New version).`)
           } else {
-            setSyncStatus(`Synced ${res.entries.length} entries & ${billsCount} bills from "${label}"`)
+            setSyncStatus(`Synced ${res.entries.length} of ${totalEntries} entries & ${billsCount} of ${totalBills} bills from "${label}"`)
           }
         } else {
           setSyncStatus(res.error || res.message || 'Sync failed. Check Apps Script URL.')
@@ -407,6 +431,50 @@ export default function App() {
       }
     },
     [activeSheetUrl, sheetConfig.sheetName, bills.length]
+  )
+
+  const handleLoadEntriesPage = useCallback(
+    async (targetPage: number) => {
+      if (!activeSheetUrl || !sheetConfig.isConnected || targetPage < 1) return
+      setLoadingEntriesPage(true)
+      try {
+        const offset = (targetPage - 1) * PAGE_SIZE
+        const res = await googleSheetsApi.fetchEntries(activeSheetUrl, { limit: PAGE_SIZE, offset })
+        if (res.success && Array.isArray(res.entries)) {
+          saveEntriesCache(res.entries, activeSheetUrl)
+          setEntriesPage(targetPage)
+          setEntriesTotalCount(res.totalCount ?? res.entries.length)
+          setEntriesHasMore(Boolean(res.hasMore))
+        }
+      } catch (err) {
+        console.error('Failed to load entries page:', err)
+      } finally {
+        setLoadingEntriesPage(false)
+      }
+    },
+    [activeSheetUrl, sheetConfig.isConnected]
+  )
+
+  const handleLoadBillsPage = useCallback(
+    async (targetPage: number) => {
+      if (!activeSheetUrl || !sheetConfig.isConnected || targetPage < 1) return
+      setLoadingBillsPage(true)
+      try {
+        const offset = (targetPage - 1) * PAGE_SIZE
+        const res = await googleSheetsApi.getBills(activeSheetUrl, { limit: PAGE_SIZE, offset })
+        if (res.success && Array.isArray(res.bills)) {
+          saveBillsCache(res.bills, activeSheetUrl)
+          setBillsPage(targetPage)
+          setBillsTotalCount(res.totalCount ?? res.bills.length)
+          setBillsHasMore(Boolean(res.hasMore))
+        }
+      } catch (err) {
+        console.error('Failed to load bills page:', err)
+      } finally {
+        setLoadingBillsPage(false)
+      }
+    },
+    [activeSheetUrl, sheetConfig.isConnected]
   )
 
   // Switch active Google Sheet
@@ -439,19 +507,49 @@ export default function App() {
     handleSyncWithGoogleSheets(newUrl)
   }
 
-  // Handle sync/record new bill from Challan Modal
+  // Handle sync/record new bill from Create Bill Modal
   const handleSyncBill = async (bill: BillItem): Promise<boolean> => {
     // 1. Prepend to local state and cache immediately
     const updated = [bill, ...bills.filter((b) => b.billId !== bill.billId)]
     saveBillsCache(updated, activeSheetUrl)
 
-    // 2. Append to connected Google Sheets tab 'Bills'
+    const nowIso = new Date().toISOString()
+    const newNotifs: AppNotification[] = [
+      {
+        id: `NOTIF-BILL-ADMIN-${bill.billId}-${Date.now()}`,
+        type: 'bill_pending',
+        recipientUsername: 'admin',
+        billId: bill.billId,
+        title: `Bill Generated: ${bill.billId}`,
+        message: `Bill ${bill.billId} for ${bill.client} (${formatBillingPeriod(bill.selectedPeriod)}, ${formatRupees(bill.netAmount)}) was generated.`,
+        createdAt: nowIso,
+        status: 'active',
+      },
+    ]
+
+    if (bill.assignedTo && bill.assignedTo.trim().toLowerCase() !== 'admin') {
+      newNotifs.push({
+        id: `NOTIF-BILL-USER-${bill.billId}-${Date.now()}`,
+        type: 'bill_pending',
+        recipientUsername: bill.assignedTo.trim(),
+        billId: bill.billId,
+        title: `New Bill Assigned: ${bill.billId}`,
+        message: `A new bill ${bill.billId} (${formatBillingPeriod(bill.selectedPeriod)}, ${formatRupees(bill.netAmount)}) has been generated and assigned to you.`,
+        createdAt: nowIso,
+        status: 'active',
+      })
+    }
+
+    saveNotificationsCache([...newNotifs, ...notifications], activeSheetUrl)
+
+    // 2. Append bill and notifications to connected Google Sheets
     if (activeSheetUrl && sheetConfig.isConnected) {
       try {
         const res = await googleSheetsApi.addBill(activeSheetUrl, bill)
         if (!res.success) {
           console.warn('Google Sheets addBill warning:', res.error || res.message)
         }
+        await Promise.all(newNotifs.map((n) => googleSheetsApi.addNotification(activeSheetUrl, n)))
       } catch (err) {
         console.error('Failed to sync bill to Google Sheets:', err)
       }
@@ -461,14 +559,53 @@ export default function App() {
 
   // Handle update bill status / payment from BillDetailModal
   const handleUpdateBill = async (updatedBill: BillItem): Promise<boolean> => {
+    const prevBill = bills.find((b) => b.billId === updatedBill.billId)
+    const statusChanged = Boolean(prevBill && prevBill.status !== updatedBill.status)
+
     // 1. Update local state and cache immediately
     const updated = bills.map((b) => (b.billId === updatedBill.billId ? updatedBill : b))
     saveBillsCache(updated, activeSheetUrl)
 
-    // 2. Update connected Google Sheets tab 'Bills'
+    const statusNotifs: AppNotification[] = []
+    if (statusChanged && prevBill) {
+      const nowIso = new Date().toISOString()
+      statusNotifs.push({
+        id: `NOTIF-STATUS-ADMIN-${updatedBill.billId}-${Date.now()}`,
+        type: updatedBill.status === 'Fully Paid' ? 'request_accepted' : 'bill_pending',
+        recipientUsername: 'admin',
+        billId: updatedBill.billId,
+        title: `Bill Status Changed: ${updatedBill.billId}`,
+        message: `Bill ${updatedBill.billId} status changed from ${prevBill.status} to ${updatedBill.status}.`,
+        createdAt: nowIso,
+        status: 'active',
+      })
+
+      const targetMember = (updatedBill.assignedTo || '').trim()
+      if (targetMember && targetMember.toLowerCase() !== 'admin') {
+        statusNotifs.push({
+          id: `NOTIF-STATUS-USER-${updatedBill.billId}-${Date.now()}`,
+          type: updatedBill.status === 'Fully Paid' ? 'request_accepted' : 'bill_pending',
+          recipientUsername: targetMember,
+          billId: updatedBill.billId,
+          title: `Bill Status Updated: ${updatedBill.billId}`,
+          message: `Your bill ${updatedBill.billId} status changed from ${prevBill.status} to ${updatedBill.status}.`,
+          createdAt: nowIso,
+          status: 'active',
+        })
+      }
+
+      saveNotificationsCache([...statusNotifs, ...notifications], activeSheetUrl)
+    }
+
+    // 2. Update connected Google Sheets tab 'Bills' & 'Notifications'
     if (activeSheetUrl && sheetConfig.isConnected) {
       try {
         const res = await googleSheetsApi.updateBill(activeSheetUrl, updatedBill)
+        if (statusNotifs.length > 0) {
+          await Promise.all(
+            statusNotifs.map((n) => googleSheetsApi.addNotification(activeSheetUrl, n))
+          )
+        }
         return Boolean(res.success)
       } catch (err) {
         console.error('Failed to update bill in Google Sheets:', err)
@@ -591,6 +728,17 @@ export default function App() {
       paymentRequest: acceptedRequest,
     }
 
+    const adminApprovalNotif: AppNotification = {
+      id: `NOTIF-STATUS-ADMIN-${billId}-${Date.now()}`,
+      type: 'request_accepted',
+      recipientUsername: 'admin',
+      billId: billId,
+      title: `Bill Status Changed: ${billId}`,
+      message: `Bill ${billId} status updated to ${newStatus} (${formatRupees(newPaidAmount)}).`,
+      createdAt: new Date().toISOString(),
+      status: 'active',
+    }
+
     const updatedNotifs = notifications
       .filter(
         (n) =>
@@ -600,7 +748,7 @@ export default function App() {
             n.type === 'payment_request'
           )
       )
-      .concat(customerApprovalNotif)
+      .concat(customerApprovalNotif, adminApprovalNotif)
 
     saveNotificationsCache(updatedNotifs, activeSheetUrl)
 
@@ -626,7 +774,10 @@ export default function App() {
           await googleSheetsApi.deleteNotification(activeSheetUrl, notifIdToResolve)
         }
 
-        await googleSheetsApi.addNotification(activeSheetUrl, customerApprovalNotif)
+        await Promise.all([
+          googleSheetsApi.addNotification(activeSheetUrl, customerApprovalNotif),
+          googleSheetsApi.addNotification(activeSheetUrl, adminApprovalNotif),
+        ])
       } catch (err) {
         console.error('Failed to sync accepted bill to sheet:', err)
       }
@@ -1002,22 +1153,71 @@ export default function App() {
       localStorage.setItem('fl_custom_projects', JSON.stringify(updatedProjects))
     }
 
+    let removedIds: string[] = []
     // Try posting to Google Sheets if connected
     if (activeSheetUrl && sheetConfig.isConnected) {
       try {
         const res = await googleSheetsApi.addEntry(activeSheetUrl, newEntry)
         if (!res.success) {
           console.warn('Google Sheets append response:', res.error || res.message)
+        } else if (Array.isArray(res.removedIds) && res.removedIds.length > 0) {
+          removedIds = res.removedIds
         }
       } catch (err) {
         console.error('Failed to append to Google Sheets:', err)
       }
     }
 
-    // Always update local entries for the active sheet
-    saveEntriesCache([newEntry, ...entries], activeSheetUrl)
+    // Always update local entries for the active sheet (and remove any trimmed oldest entries)
+    let updatedEntries = [newEntry, ...entries]
+    if (removedIds.length > 0) {
+      const removedSet = new Set(removedIds.map((id) => String(id)))
+      updatedEntries = updatedEntries.filter((e) => !removedSet.has(String(e.id)))
+    }
+    saveEntriesCache(updatedEntries, activeSheetUrl)
     setSavingEntry(false)
     setShowAddModal(false)
+  }
+
+  const handleUpdateEntry = async (entryData: Omit<SessionEntry, 'id'>) => {
+    if (currentUser?.role !== 'admin') {
+      alert('Only users with Admin role can edit session entries.')
+      return
+    }
+    if (!editingEntry) return
+    setSavingEntry(true)
+    const updatedEntry: SessionEntry = {
+      ...entryData,
+      id: editingEntry.id,
+      createdAt: editingEntry.createdAt,
+    }
+
+    if (updatedEntry.client && !customClients.includes(updatedEntry.client)) {
+      const updatedClients = [...customClients, updatedEntry.client]
+      setCustomClients(updatedClients)
+      localStorage.setItem('fl_custom_clients', JSON.stringify(updatedClients))
+    }
+    if (updatedEntry.project && !customProjects.includes(updatedEntry.project)) {
+      const updatedProjects = [...customProjects, updatedEntry.project]
+      setCustomProjects(updatedProjects)
+      localStorage.setItem('fl_custom_projects', JSON.stringify(updatedProjects))
+    }
+
+    if (activeSheetUrl && sheetConfig.isConnected) {
+      try {
+        const res = await googleSheetsApi.updateEntry(activeSheetUrl, updatedEntry)
+        if (!res.success) {
+          console.warn('Google Sheets update response:', res.error || res.message)
+        }
+      } catch (err) {
+        console.error('Failed to update entry in Google Sheets:', err)
+      }
+    }
+
+    const updatedEntries = entries.map((e) => (e.id === updatedEntry.id ? updatedEntry : e))
+    saveEntriesCache(updatedEntries, activeSheetUrl)
+    setSavingEntry(false)
+    setEditingEntry(null)
   }
 
   // Distinct clients and projects for filters and suggestions (auto-populated from Google Sheets + defaults)
@@ -1648,17 +1848,7 @@ export default function App() {
 
           {isAdmin && (
             <>
-              <p className="nav-label spaced">Billing &amp; Tools</p>
-              <button
-                className="nav-item"
-                onClick={() => {
-                  setShowChallanModal(true)
-                  setMobileNavOpen(false)
-                }}
-              >
-                <FileText size={17} /> Generate Challan
-              </button>
-
+              <p className="nav-label spaced">System &amp; Tools</p>
               <button
                 className="nav-item"
                 onClick={() => {
@@ -1798,6 +1988,27 @@ export default function App() {
                 <span>Customer View</span>
               </div>
             )}
+
+            {/* About & Developer Info Header Menu Items */}
+            <button
+              type="button"
+              className="secondary-btn"
+              onClick={() => setShowAboutModal(true)}
+              title="About this application & features"
+            >
+              <Info size={14} />
+              <span className="btn-text-responsive">About</span>
+            </button>
+
+            <button
+              type="button"
+              className="secondary-btn"
+              onClick={() => setShowDeveloperModal(true)}
+              title="Developer information & contact"
+            >
+              <Code2 size={14} />
+              <span className="btn-text-responsive">Developer Info</span>
+            </button>
 
             {/* Notification Bell Button with Red Dot / Counter */}
             <button
@@ -2159,17 +2370,6 @@ export default function App() {
                   </button>
                 </div>
               )}
-
-              {/* Challan Trigger (Admin Only) */}
-              {isAdmin && (
-                <button
-                  className="secondary-btn"
-                  onClick={() => setShowChallanModal(true)}
-                  title="Create client invoice/challan for selected scope"
-                >
-                  <FileText size={15} /> Challan
-                </button>
-              )}
             </div>
             )}
           </section>
@@ -2182,6 +2382,8 @@ export default function App() {
               availableClients={clientsList}
               availableProjects={projectsList}
               bills={bills}
+              activeSheetUrl={activeSheetUrl}
+              isConnected={sheetConfig.isConnected}
             />
           )}
 
@@ -2196,11 +2398,17 @@ export default function App() {
               onRequestPaymentStatusChange={handleCustomerPaymentRequest}
               onAcceptRequest={handleAcceptPaymentRequest}
               onRejectRequest={handleRejectPaymentRequest}
-              onOpenCreateChallan={() => setShowChallanModal(true)}
+              onOpenCreateBill={() => setShowCreateBillModal(true)}
               onRefreshBills={() => handleSyncWithGoogleSheets(activeSheetUrl)}
               isSyncing={syncing}
               selectedBillIdToOpen={selectedBillIdToOpen}
               onClearSelectedBillIdToOpen={() => setSelectedBillIdToOpen(null)}
+              currentPage={billsPage}
+              totalCount={billsTotalCount}
+              pageSize={PAGE_SIZE}
+              hasMore={billsHasMore}
+              loadingPage={loadingBillsPage}
+              onPageChange={handleLoadBillsPage}
             />
           )}
 
@@ -2216,6 +2424,12 @@ export default function App() {
               isSyncing={syncing}
               selectedBillIdToOpen={selectedBillIdToOpen}
               onClearSelectedBillIdToOpen={() => setSelectedBillIdToOpen(null)}
+              currentPage={billsPage}
+              totalCount={billsTotalCount}
+              pageSize={PAGE_SIZE}
+              hasMore={billsHasMore}
+              loadingPage={loadingBillsPage}
+              onPageChange={handleLoadBillsPage}
             />
           )}
 
@@ -2230,6 +2444,12 @@ export default function App() {
               isSyncing={syncing}
               selectedBillIdToOpen={selectedBillIdToOpen}
               onClearSelectedBillIdToOpen={() => setSelectedBillIdToOpen(null)}
+              currentPage={billsPage}
+              totalCount={billsTotalCount}
+              pageSize={PAGE_SIZE}
+              hasMore={billsHasMore}
+              loadingPage={loadingBillsPage}
+              onPageChange={handleLoadBillsPage}
             />
           )}
 
@@ -2324,6 +2544,7 @@ export default function App() {
                       <th>Rate</th>
                       {isAdmin && <th style={{ textAlign: 'right' }}>Gross (No Disc.)</th>}
                       {isAdmin && <th style={{ textAlign: 'right' }}>Net Payable</th>}
+                      {isAdmin && <th style={{ textAlign: 'center' }}>Edit</th>}
                     </tr>
                   </thead>
                   <tbody>
@@ -2375,6 +2596,20 @@ export default function App() {
                             {formatRupees(entry.moneyWithDiscount)}
                           </td>
                         )}
+                        {isAdmin && (
+                          <td style={{ textAlign: 'center' }}>
+                            <button
+                              type="button"
+                              className="icon-btn"
+                              onClick={() => setEditingEntry(entry)}
+                              title="Edit this session entry"
+                              aria-label="Edit session"
+                              style={{ padding: '5px', color: '#0f6b61' }}
+                            >
+                              <Pencil size={14} />
+                            </button>
+                          </td>
+                        )}
                       </tr>
                     ))}
                   </tbody>
@@ -2404,10 +2639,37 @@ export default function App() {
                 )}
               </div>
 
-              <div className="table-footer">
+              <div className="table-footer" style={{ flexWrap: 'wrap', gap: '10px' }}>
                 <span>
-                  Showing {filteredEntries.length} of {entries.length} entries
+                  Showing {filteredEntries.length} of {entries.length} loaded entries
+                  {entriesTotalCount > entries.length ? ` (${entriesTotalCount} total in sheet)` : ''}
                 </span>
+                {sheetConfig.isConnected && (entriesPage > 1 || entriesHasMore || entriesTotalCount > PAGE_SIZE) && (
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                    <button
+                      type="button"
+                      className="secondary-btn"
+                      style={{ padding: '4px 10px', fontSize: '12px' }}
+                      disabled={entriesPage <= 1 || loadingEntriesPage}
+                      onClick={() => handleLoadEntriesPage(entriesPage - 1)}
+                    >
+                      Previous 10
+                    </button>
+                    <span style={{ fontSize: '12px', fontWeight: 600, color: '#2b3d32' }}>
+                      Page {entriesPage}
+                      {entriesTotalCount > 0 ? ` of ${Math.max(1, Math.ceil(entriesTotalCount / PAGE_SIZE))}` : ''}
+                    </span>
+                    <button
+                      type="button"
+                      className="secondary-btn"
+                      style={{ padding: '4px 10px', fontSize: '12px' }}
+                      disabled={!entriesHasMore || loadingEntriesPage}
+                      onClick={() => handleLoadEntriesPage(entriesPage + 1)}
+                    >
+                      {loadingEntriesPage ? 'Loading...' : 'Next 10'}
+                    </button>
+                  </div>
+                )}
                 <span>
                   {sheetConfig.isConnected ? (
                     <>
@@ -2447,11 +2709,16 @@ export default function App() {
 
       {/* MODALS */}
 
-      {/* Add Entry Modal (Admin Only) */}
-      {showAddModal && isAdmin && (
+      {/* Add / Edit Entry Modal (Admin Only) */}
+      {(showAddModal || editingEntry) && isAdmin && (
         <AddEntryModal
-          onClose={() => setShowAddModal(false)}
-          onSave={handleSaveEntry}
+          key={editingEntry ? `edit-${editingEntry.id}` : 'add-new'}
+          initialEntry={editingEntry}
+          onClose={() => {
+            setShowAddModal(false)
+            setEditingEntry(null)
+          }}
+          onSave={editingEntry ? handleUpdateEntry : handleSaveEntry}
           existingClients={clientsList}
           existingProjects={projectsList}
           saving={savingEntry}
@@ -2479,13 +2746,22 @@ export default function App() {
         />
       )}
 
-      {/* Client Challan / Invoice Modal (Admin Only) */}
-      {showChallanModal && isAdmin && (
+      {/* About Application & Developer Info Modals */}
+      {showAboutModal && (
+        <AboutAppModal onClose={() => setShowAboutModal(false)} />
+      )}
+
+      {showDeveloperModal && (
+        <DeveloperInfoModal onClose={() => setShowDeveloperModal(false)} />
+      )}
+
+      {/* Create Bill Modal (Admin Only) */}
+      {showCreateBillModal && isAdmin && (
         <ChallanModal
           entries={entries}
           initialClient={selectedClient}
           availableUsers={availableUsers}
-          onClose={() => setShowChallanModal(false)}
+          onClose={() => setShowCreateBillModal(false)}
           onSyncBill={handleSyncBill}
         />
       )}
@@ -2499,6 +2775,22 @@ export default function App() {
         isAdmin={isAdmin}
         onAcceptRequest={handleAcceptPaymentRequest}
         onRejectRequest={handleRejectPaymentRequest}
+        onFilterChange={async (startDate?: string, endDate?: string) => {
+          if (!activeSheetUrl || !sheetConfig.isConnected) return
+          try {
+            const res = await googleSheetsApi.getNotifications(activeSheetUrl, undefined, {
+              limit: 10,
+              offset: 0,
+              startDate,
+              endDate,
+            })
+            if (res.success && Array.isArray(res.notifications)) {
+              saveNotificationsCache(res.notifications, activeSheetUrl)
+            }
+          } catch (err) {
+            console.error('Failed to fetch filtered notifications:', err)
+          }
+        }}
         onOpenBill={(billId) => {
           const cleanId = String(billId || '').trim().toLowerCase()
           const target = bills.find(

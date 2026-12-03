@@ -134,7 +134,7 @@ export const ChallanModal: React.FC<ChallanModalProps> = ({
     doc.setTextColor(255, 255, 255)
     doc.setFontSize(13)
     doc.setFont('helvetica', 'bold')
-    doc.text('SATISH SERVICENOW SUPPORT - WORK CHALLAN', 14, 16, { maxWidth: 125 })
+    doc.text('SATISH SERVICENOW SUPPORT - WORK BILL', 14, 16, { maxWidth: 125 })
 
     doc.setFontSize(8.5)
     doc.setFont('helvetica', 'normal')
@@ -255,7 +255,7 @@ export const ChallanModal: React.FC<ChallanModalProps> = ({
 
     const safeClient = (selectedClient === 'All clients' ? 'all-clients' : selectedClient).toLowerCase().replace(/[^a-z0-9]/g, '-')
     const safeMonth = selectedMonth.replace(/[^a-z0-9]/g, '-')
-    doc.save(`satish-servicenow-challan-${safeClient}-${safeMonth}.pdf`)
+    doc.save(`satish-servicenow-bill-${safeClient}-${safeMonth}.pdf`)
   }
 
   const createBillObject = (): BillItem => {
@@ -272,7 +272,7 @@ export const ChallanModal: React.FC<ChallanModalProps> = ({
       selectedProject !== 'All projects'
         ? selectedProject
         : Array.from(new Set(challanEntries.map((e) => e.project).filter(Boolean))).join(', ') ||
-          'ServiceNow Support'
+        'ServiceNow Support'
 
     return {
       billId,
@@ -290,7 +290,7 @@ export const ChallanModal: React.FC<ChallanModalProps> = ({
       status: 'Unpaid',
       paidAmount: 0,
       paidOn: '',
-      notes: `Generated via Challan for ${periodLabel}`,
+      notes: `Generated via Bill Generator for ${periodLabel}`,
       assignedTo: assignedTo || '',
     }
   }
@@ -341,7 +341,7 @@ export const ChallanModal: React.FC<ChallanModalProps> = ({
         <div className="modal-header">
           <div>
             <p className="eyebrow" style={{ color: '#0f6b61' }}>Dynamic Statement Generator</p>
-            <h2>Work Challan &amp; Billing Statement</h2>
+            <h2>Work Billing Statement</h2>
           </div>
           <button className="icon-btn" onClick={onClose}>
             <X size={18} />
@@ -432,7 +432,7 @@ export const ChallanModal: React.FC<ChallanModalProps> = ({
           <div className="challan-preview">
             <div className="challan-top">
               <span className="brand-mark">₹</span>
-              <strong>SATISH SERVICENOW SUPPORT CHALLAN</strong>
+              <strong>SATISH SERVICENOW SUPPORT BILL</strong>
               <small>Date: {today}</small>
             </div>
 

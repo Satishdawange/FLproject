@@ -71,11 +71,13 @@ function handleRequest(params) {
     } else if (action === 'login') {
       output = handleLogin(ss, params.username, params.password);
     } else if (action === 'getEntries') {
-      output = handleGetEntries(ss, params.month);
+      output = handleGetEntries(ss, params);
     } else if (action === 'addEntry') {
       output = handleAddEntry(ss, params);
+    } else if (action === 'updateEntry') {
+      output = handleUpdateEntry(ss, params);
     } else if (action === 'getBills') {
-      output = handleGetBills(ss);
+      output = handleGetBills(ss, params);
     } else if (action === 'addBill') {
       output = handleAddBill(ss, params);
     } else if (action === 'updateBill') {
@@ -83,7 +85,7 @@ function handleRequest(params) {
     } else if (action === 'getUsers') {
       output = handleGetUsers(ss);
     } else if (action === 'getNotifications') {
-      output = handleGetNotifications(ss, params.username);
+      output = handleGetNotifications(ss, params);
     } else if (action === 'addNotification') {
       output = handleAddNotification(ss, params);
     } else if (action === 'updateNotification') {
@@ -123,6 +125,7 @@ function initSheet() {
     userSheet.appendRow(['admin', 'admin123', 'admin', 'Satish Gaikwad', new Date().toISOString()]);
     userSheet.appendRow(['viewer', 'view123', 'read', 'Client Viewer', new Date().toISOString()]);
   }
+  ensureSingleSessionsTab(ss);
 }
 
 /**
@@ -186,54 +189,157 @@ function handleGetUsers(ss) {
 }
 
 /**
- * Helper to ensure a monthly tab exists (e.g. "2026-10")
- * Auto creates with styled headers if not existing.
+ * Helper to create a styled 'sessions' tab if missing.
  */
-function getOrCreateMonthSheet(ss, monthKey) {
-  var sheet = ss.getSheetByName(monthKey);
-  if (!sheet) {
-    sheet = ss.insertSheet(monthKey);
-    var headers = [
-      'ID',
-      'Date',
-      'Start Time',
-      'End Time',
-      'Total Time',
-      'Total Minutes',
-      'Discount (Mins)',
-      'Effective Time',
-      'Effective Minutes',
-      'Rate (₹/hr)',
-      'Client',
-      'Project',
-      'Description',
-      'Gross Money (₹)',
-      'Discount Money (₹)',
-      'Net Final Money (₹)',
-      'Created At'
-    ];
-    sheet.appendRow(headers);
-    var headerRange = sheet.getRange(1, 1, 1, headers.length);
-    headerRange.setBackground('#0f6b61');
-    headerRange.setFontColor('#ffffff');
-    headerRange.setFontWeight('bold');
-    sheet.setFrozenRows(1);
-    
-    // Format numeric columns
-    sheet.getRange("J:J").setNumberFormat("₹#,##0.00");
-    sheet.getRange("N:P").setNumberFormat("₹#,##0.00");
-  }
+function createSessionsSheet(ss) {
+  var sheet = ss.insertSheet('sessions');
+  var headers = [
+    'ID',
+    'Date',
+    'Start Time',
+    'End Time',
+    'Total Time',
+    'Total Minutes',
+    'Discount (Mins)',
+    'Effective Time',
+    'Effective Minutes',
+    'Rate (₹/hr)',
+    'Client',
+    'Project',
+    'Description',
+    'Gross Money (₹)',
+    'Discount Money (₹)',
+    'Net Final Money (₹)',
+    'Created At'
+  ];
+  sheet.appendRow(headers);
+  var headerRange = sheet.getRange(1, 1, 1, headers.length);
+  headerRange.setBackground('#0f6b61');
+  headerRange.setFontColor('#ffffff');
+  headerRange.setFontWeight('bold');
+  sheet.setFrozenRows(1);
+
+  // Format numeric columns
+  sheet.getRange("J:J").setNumberFormat("₹#,##0.00");
+  sheet.getRange("N:P").setNumberFormat("₹#,##0.00");
   return sheet;
 }
 
 /**
- * Adds an entry to the sheet, auto-creating month tab if needed
+ * Ensures there is a single 'sessions' tab.
+ * Migrates from monthly YYYY-MM tabs: keeps only the current month's tab
+ * (renaming it to 'sessions') and deletes all previous monthly session tabs.
+ */
+function ensureSingleSessionsTab(ss) {
+  var tz = ss.getSpreadsheetTimeZone() || 'Asia/Kolkata';
+  var currentMonthKey = Utilities.formatDate(new Date(), tz, 'yyyy-MM');
+  var sheets = ss.getSheets();
+  var sessionsSheet = ss.getSheetByName('sessions');
+
+  // Also check case-insensitively for 'Sessions' if exact 'sessions' doesn't exist
+  if (!sessionsSheet) {
+    for (var i = 0; i < sheets.length; i++) {
+      if (sheets[i].getName().trim().toLowerCase() === 'sessions') {
+        sheets[i].setName('sessions');
+        sessionsSheet = sheets[i];
+        break;
+      }
+    }
+  }
+
+  // If 'sessions' still doesn't exist, rename current month tab (e.g. "2026-12") to 'sessions'
+  if (!sessionsSheet) {
+    var currentMonthSheet = ss.getSheetByName(currentMonthKey);
+    if (currentMonthSheet) {
+      currentMonthSheet.setName('sessions');
+      sessionsSheet = currentMonthSheet;
+    } else {
+      sessionsSheet = createSessionsSheet(ss);
+    }
+  }
+
+  // Delete all remaining monthly tabs matching YYYY-MM (e.g. 2026-10, 2026-11, etc.)
+  var refreshedSheets = ss.getSheets();
+  for (var j = 0; j < refreshedSheets.length; j++) {
+    var s = refreshedSheets[j];
+    var sName = s.getName().trim();
+    if (/^[0-9]{4}-[0-9]{1,2}$/.test(sName) && sName.toLowerCase() !== 'sessions') {
+      if (ss.getSheets().length > 1) {
+        ss.deleteSheet(s);
+      }
+    }
+  }
+
+  return sessionsSheet;
+}
+
+/**
+ * Deletes the oldest session row(s) when total rows reach 990 (1000-row sheet cap buffer).
+ * Returns an array of removed entry IDs.
+ */
+function trimOldestSessionRowsIfNeeded(sheet, maxRows) {
+  var limit = maxRows || 990;
+  var removedIds = [];
+
+  while (sheet.getLastRow() >= limit && sheet.getLastRow() > 1) {
+    var values = sheet.getDataRange().getValues();
+    if (values.length <= 1) break;
+
+    var headers = values[0].map(function(h) {
+      return String(h || '').trim().toLowerCase();
+    });
+    var idCol = 0;
+    var dateCol = 1;
+    var startCol = 2;
+    for (var h = 0; h < headers.length; h++) {
+      if (headers[h] === 'id' || headers[h].indexOf('session id') !== -1 || headers[h].indexOf('entry id') !== -1) idCol = h;
+      if (headers[h].indexOf('date') !== -1) dateCol = h;
+      if (headers[h].indexOf('start time') !== -1 || headers[h] === 'start') startCol = h;
+    }
+
+    var oldestRowIdx = 2; // 1-indexed sheet row (row 2 is first data row)
+    var oldestSortKey = null;
+
+    for (var r = 1; r < values.length; r++) {
+      var rawD = values[r][dateCol];
+      var dKey = '';
+      if (rawD instanceof Date) {
+        dKey = Utilities.formatDate(rawD, Session.getScriptTimeZone() || 'Asia/Kolkata', 'yyyy-MM-dd');
+      } else {
+        dKey = String(rawD || '').trim().slice(0, 10);
+      }
+      var rawT = values[r][startCol];
+      var tKey = '';
+      if (rawT instanceof Date) {
+        tKey = Utilities.formatDate(rawT, Session.getScriptTimeZone() || 'Asia/Kolkata', 'HH:mm');
+      } else {
+        tKey = String(rawT || '').trim();
+      }
+      var sortKey = (dKey || '9999-99-99') + '|' + (tKey || '99:99');
+      if (oldestSortKey === null || sortKey < oldestSortKey) {
+        oldestSortKey = sortKey;
+        oldestRowIdx = r + 1;
+      }
+    }
+
+    var remId = values[oldestRowIdx - 1][idCol] ? String(values[oldestRowIdx - 1][idCol]) : '';
+    if (remId) removedIds.push(remId);
+    sheet.deleteRow(oldestRowIdx);
+  }
+
+  return removedIds;
+}
+
+/**
+ * Adds an entry to the single 'sessions' tab.
+ * If the tab has reached 990 rows, deletes the oldest entry first before appending.
  */
 function handleAddEntry(ss, data) {
   var dateStr = String(data.date || new Date().toISOString().slice(0, 10));
-  var monthKey = dateStr.slice(0, 7); // "YYYY-MM"
-  
-  var sheet = getOrCreateMonthSheet(ss, monthKey);
+  var sheet = ensureSingleSessionsTab(ss);
+
+  // Enforce 990-row rolling limit: delete oldest row(s) first, then add new recent row
+  var removedIds = trimOldestSessionRowsIfNeeded(sheet, 990);
 
   var totalMin = Number(data.totalMinutes || 0);
   var discountMin = Number(data.discountMinutes || 0);
@@ -274,15 +380,105 @@ function handleAddEntry(ss, data) {
 
   return {
     success: true,
-    message: 'Entry successfully added to sheet tab ' + monthKey,
-    tab: monthKey
+    message: 'Entry successfully added to sheet tab sessions',
+    tab: 'sessions',
+    removedIds: removedIds
   };
 }
 
 /**
- * Fetches all session entries from sheets (supports YYYY-MM tabs, Sheet1, and custom tabs)
+ * Updates an existing session entry by ID in the 'sessions' tab
  */
-function handleGetEntries(ss, targetMonth) {
+function handleUpdateEntry(ss, data) {
+  var targetId = String(data.id || '').trim();
+  if (!targetId) {
+    return { success: false, message: 'Missing session entry id' };
+  }
+
+  var sheet = ensureSingleSessionsTab(ss);
+  var values = sheet.getDataRange().getValues();
+  if (values.length <= 1) {
+    return { success: false, message: 'No session entries found' };
+  }
+
+  var headers = values[0].map(function(h) {
+    return String(h || '').trim().toLowerCase();
+  });
+  var idCol = 0;
+  for (var h = 0; h < headers.length; h++) {
+    if (headers[h] === 'id' || headers[h].indexOf('session id') !== -1 || headers[h].indexOf('entry id') !== -1) {
+      idCol = h;
+      break;
+    }
+  }
+
+  var foundRow = -1;
+  for (var i = 1; i < values.length; i++) {
+    if (String(values[i][idCol] || '').trim() === targetId) {
+      foundRow = i + 1;
+      break;
+    }
+  }
+
+  if (foundRow === -1) {
+    return { success: false, message: 'Session entry ' + targetId + ' not found in sessions tab' };
+  }
+
+  var totalMin = Number(data.totalMinutes || 0);
+  var discountMin = Number(data.discountMinutes || 0);
+  var effectiveMin = Math.max(0, totalMin - discountMin);
+  var rate = Number(data.rate || 0);
+  var grossMoney = (totalMin / 60) * rate;
+  var netMoney = (effectiveMin / 60) * rate;
+  var discountMoney = grossMoney - netMoney;
+
+  function fmtTime(mins) {
+    var hr = Math.floor(mins / 60);
+    var mn = mins % 60;
+    return hr + 'h ' + (mn < 10 ? '0' : '') + mn + 'm';
+  }
+
+  var existingCreatedAt = values[foundRow - 1][16] || data.createdAt || new Date().toISOString();
+  var updatedRow = [
+    targetId,
+    String(data.date || ''),
+    data.startTime || '',
+    data.endTime || '',
+    fmtTime(totalMin),
+    totalMin,
+    discountMin,
+    fmtTime(effectiveMin),
+    effectiveMin,
+    rate,
+    data.client || '',
+    data.project || '',
+    data.description || '',
+    Math.round(grossMoney),
+    Math.round(discountMoney),
+    Math.round(netMoney),
+    existingCreatedAt
+  ];
+
+  sheet.getRange(foundRow, 1, 1, updatedRow.length).setValues([updatedRow]);
+
+  return {
+    success: true,
+    message: 'Session entry ' + targetId + ' updated successfully in sessions tab'
+  };
+}
+
+/**
+ * Fetches all session entries from the single 'sessions' tab
+ */
+function handleGetEntries(ss, paramsOrMonth) {
+  var params = (paramsOrMonth && typeof paramsOrMonth === 'object') ? paramsOrMonth : { month: paramsOrMonth };
+  var targetMonth = params.month || '';
+  var startDate = params.startDate ? String(params.startDate).trim() : '';
+  var endDate = params.endDate ? String(params.endDate).trim() : '';
+  var limit = params.limit !== undefined && params.limit !== '' ? Number(params.limit) : 0;
+  var offset = params.offset !== undefined && params.offset !== '' ? Math.max(0, Number(params.offset)) : 0;
+
+  ensureSingleSessionsTab(ss);
   var sheets = ss.getSheets();
   var entries = [];
 
@@ -351,9 +547,9 @@ function handleGetEntries(ss, targetMonth) {
     var sheet = sheets[s];
     var name = sheet.getName().trim();
 
-    // Skip internal metadata and non-session tabs (Users, Bills, Invoices, Notifications)
+    // Skip internal metadata and non-session tabs (Users, Bills, Invoices, Notifications, Challan)
     var lowerName = name.toLowerCase();
-    if (lowerName === 'users' || lowerName === 'bills' || lowerName === 'invoices' || lowerName === 'notifications') continue;
+    if (lowerName === 'users' || lowerName === 'bills' || lowerName === 'invoices' || lowerName === 'notifications' || lowerName === 'challan' || lowerName === 'challans') continue;
 
     // If targetMonth is provided and this is a month tab for a different month, skip
     var isMonthPattern = /^[0-9]{4}-[0-9]{1,2}$/.test(name);
@@ -456,6 +652,15 @@ function handleGetEntries(ss, targetMonth) {
     }
   }
 
+  // Optional date range filtering (used by Analytics timeframe queries)
+  if (startDate || endDate) {
+    entries = entries.filter(function(e) {
+      if (startDate && e.date < startDate) return false;
+      if (endDate && e.date > endDate) return false;
+      return true;
+    });
+  }
+
   // Sort newest date first
   entries.sort(function(a, b) {
     if (b.date === a.date) {
@@ -464,12 +669,20 @@ function handleGetEntries(ss, targetMonth) {
     return b.date.localeCompare(a.date);
   });
 
+  var totalCount = entries.length;
+  var slicedEntries = (limit > 0) ? entries.slice(offset, offset + limit) : entries;
+  var hasMore = (limit > 0) ? (offset + slicedEntries.length < totalCount) : false;
+
   return {
     success: true,
     sheetName: ss.getName(),
     sheets: sheets.map(function(s) { return s.getName(); }),
-    entries: entries,
-    count: entries.length
+    entries: slicedEntries,
+    count: slicedEntries.length,
+    totalCount: totalCount,
+    offset: offset,
+    limit: limit,
+    hasMore: hasMore
   };
 }
 
@@ -582,13 +795,17 @@ function formatPeriodDisplayValue(val) {
   return str;
 }
 
-function handleGetBills(ss) {
+function handleGetBills(ss, params) {
+  params = params || {};
+  var limit = params.limit !== undefined && params.limit !== '' ? Number(params.limit) : 0;
+  var offset = params.offset !== undefined && params.offset !== '' ? Math.max(0, Number(params.offset)) : 0;
+
   var sheet = getOrCreateBillsSheet(ss);
   var data = sheet.getDataRange().getValues();
   var bills = [];
 
   if (data.length <= 1) {
-    return { success: true, bills: [] };
+    return { success: true, bills: [], count: 0, totalCount: 0, offset: offset, limit: limit, hasMore: false };
   }
 
   for (var i = 1; i < data.length; i++) {
@@ -624,10 +841,21 @@ function handleGetBills(ss) {
     });
   }
 
+  // Recent first (sheet appends newest rows at bottom)
+  bills.reverse();
+
+  var totalCount = bills.length;
+  var slicedBills = (limit > 0) ? bills.slice(offset, offset + limit) : bills;
+  var hasMore = (limit > 0) ? (offset + slicedBills.length < totalCount) : false;
+
   return {
     success: true,
-    bills: bills,
-    count: bills.length
+    bills: slicedBills,
+    count: slicedBills.length,
+    totalCount: totalCount,
+    offset: offset,
+    limit: limit,
+    hasMore: hasMore
   };
 }
 
@@ -761,12 +989,19 @@ function getOrCreateNotificationsSheet(ss) {
   return sheet;
 }
 
-function handleGetNotifications(ss, username) {
+function handleGetNotifications(ss, paramsOrUsername) {
+  var params = (paramsOrUsername && typeof paramsOrUsername === 'object') ? paramsOrUsername : { username: paramsOrUsername };
+  var username = params.username || '';
+  var startDate = params.startDate ? String(params.startDate).trim() : '';
+  var endDate = params.endDate ? String(params.endDate).trim() : '';
+  var limit = params.limit !== undefined && params.limit !== '' ? Number(params.limit) : 10;
+  var offset = params.offset !== undefined && params.offset !== '' ? Math.max(0, Number(params.offset)) : 0;
+
   var sheet = getOrCreateNotificationsSheet(ss);
   var data = sheet.getDataRange().getValues();
   var notifs = [];
   if (data.length <= 1) {
-    return { success: true, notifications: [] };
+    return { success: true, notifications: [], totalCount: 0, hasMore: false };
   }
   var u = String(username || '').trim().toLowerCase();
   for (var i = 1; i < data.length; i++) {
@@ -778,6 +1013,28 @@ function handleGetNotifications(ss, username) {
         continue;
       }
     }
+
+    var rawCreated = row[6];
+    var createdStr = '';
+    var createdDay = '';
+    if (rawCreated instanceof Date) {
+      createdStr = rawCreated.toISOString();
+      createdDay = Utilities.formatDate(rawCreated, ss.getSpreadsheetTimeZone() || 'Asia/Kolkata', 'yyyy-MM-dd');
+    } else {
+      createdStr = String(rawCreated || '');
+      if (createdStr) {
+        var parsedD = new Date(createdStr);
+        if (!isNaN(parsedD.getTime())) {
+          createdDay = Utilities.formatDate(parsedD, ss.getSpreadsheetTimeZone() || 'Asia/Kolkata', 'yyyy-MM-dd');
+        } else {
+          createdDay = createdStr.slice(0, 10);
+        }
+      }
+    }
+
+    if (startDate && createdDay && createdDay < startDate) continue;
+    if (endDate && createdDay && createdDay > endDate) continue;
+
     var reqData = null;
     if (row[8]) {
       try {
@@ -791,16 +1048,47 @@ function handleGetNotifications(ss, username) {
       billId: String(row[3] || ''),
       title: String(row[4] || ''),
       message: String(row[5] || ''),
-      createdAt: String(row[6] || ''),
+      createdAt: createdStr,
       status: String(row[7] || 'active'),
       paymentRequest: reqData
     });
   }
-  return { success: true, notifications: notifs };
+  notifs.sort(function(a, b) {
+    var tA = a.createdAt ? new Date(a.createdAt).getTime() : 0;
+    var tB = b.createdAt ? new Date(b.createdAt).getTime() : 0;
+    return (isNaN(tB) ? 0 : tB) - (isNaN(tA) ? 0 : tA);
+  });
+  var totalCount = notifs.length;
+  var sliced = (limit > 0) ? notifs.slice(offset, offset + limit) : notifs;
+  var hasMore = (limit > 0) ? (offset + sliced.length < totalCount) : false;
+  return { success: true, notifications: sliced, totalCount: totalCount, offset: offset, limit: limit, hasMore: hasMore };
 }
 
 function handleAddNotification(ss, data) {
   var sheet = getOrCreateNotificationsSheet(ss);
+
+  // Enforce 500-row rolling limit in 'Notifications' tab: delete oldest row(s) first
+  var MAX_NOTIF_ROWS = 500;
+  var removedIds = [];
+  while (sheet.getLastRow() >= MAX_NOTIF_ROWS && sheet.getLastRow() > 1) {
+    var values = sheet.getDataRange().getValues();
+    if (values.length <= 1) break;
+    var oldestIdx = 2; // 1-indexed sheet row
+    var oldestTime = null;
+    for (var i = 1; i < values.length; i++) {
+      var rawC = values[i][6];
+      var t = rawC instanceof Date ? rawC.getTime() : new Date(String(rawC || '')).getTime();
+      if (isNaN(t)) t = 0;
+      if (oldestTime === null || t < oldestTime) {
+        oldestTime = t;
+        oldestIdx = i + 1;
+      }
+    }
+    var remId = values[oldestIdx - 1][0] ? String(values[oldestIdx - 1][0]) : '';
+    if (remId) removedIds.push(remId);
+    sheet.deleteRow(oldestIdx);
+  }
+
   var notifId = String(data.id || ('NOTIF-' + new Date().getTime()));
   var row = [
     notifId,
@@ -814,7 +1102,7 @@ function handleAddNotification(ss, data) {
     data.paymentRequest ? (typeof data.paymentRequest === 'object' ? JSON.stringify(data.paymentRequest) : String(data.paymentRequest)) : ''
   ];
   sheet.appendRow(row);
-  return { success: true, id: notifId };
+  return { success: true, id: notifId, removedIds: removedIds };
 }
 
 function handleUpdateNotification(ss, data) {

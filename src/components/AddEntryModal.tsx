@@ -10,6 +10,7 @@ interface AddEntryModalProps {
   existingClients: string[]
   existingProjects: string[]
   saving: boolean
+  initialEntry?: SessionEntry | null
 }
 
 export const AddEntryModal: React.FC<AddEntryModalProps> = ({
@@ -18,43 +19,47 @@ export const AddEntryModal: React.FC<AddEntryModalProps> = ({
   existingClients,
   existingProjects,
   saving,
+  initialEntry = null,
 }) => {
+  const isEditing = Boolean(initialEntry)
   const today = new Date().toISOString().slice(0, 10)
 
   // Seed default clients with Jahnavi M
   const clientOptions = useMemo(() => {
     const set = new Set<string>()
     set.add('Jahnavi M')
+    if (initialEntry?.client) set.add(initialEntry.client)
     ;(existingClients || []).forEach((c) => c && set.add(c))
     return Array.from(set)
-  }, [existingClients])
+  }, [existingClients, initialEntry?.client])
 
   // Seed default projects with Dolby and Equinix
   const projectOptions = useMemo(() => {
     const set = new Set<string>()
     set.add('Dolby')
     set.add('Equinix')
+    if (initialEntry?.project) set.add(initialEntry.project)
     ;(existingProjects || []).forEach((p) => p && set.add(p))
     return Array.from(set)
-  }, [existingProjects])
+  }, [existingProjects, initialEntry?.project])
 
 
   // Form State
-  const [date, setDate] = useState(today)
-  const [startTime, setStartTime] = useState('09:00')
-  const [endTime, setEndTime] = useState('12:00')
-  const [discountMinutes, setDiscountMinutes] = useState(0)
-  const [rate, setRate] = useState<number>(900)
+  const [date, setDate] = useState(initialEntry?.date || today)
+  const [startTime, setStartTime] = useState(initialEntry?.startTime || '09:00')
+  const [endTime, setEndTime] = useState(initialEntry?.endTime || '12:00')
+  const [discountMinutes, setDiscountMinutes] = useState(initialEntry?.discountMinutes ?? 0)
+  const [rate, setRate] = useState<number>(initialEntry?.rate ?? 900)
 
   // Client Selection State
-  const [selectedClientOption, setSelectedClientOption] = useState<string>('Jahnavi M')
+  const [selectedClientOption, setSelectedClientOption] = useState<string>(initialEntry?.client || 'Jahnavi M')
   const [customClientName, setCustomClientName] = useState<string>('')
 
   // Project Selection State
-  const [selectedProjectOption, setSelectedProjectOption] = useState<string>('Dolby')
+  const [selectedProjectOption, setSelectedProjectOption] = useState<string>(initialEntry?.project || 'Dolby')
   const [customProjectName, setCustomProjectName] = useState<string>('')
 
-  const [description, setDescription] = useState('')
+  const [description, setDescription] = useState(initialEntry?.description || '')
   const [formError, setFormError] = useState<string | null>(null)
 
   // Live metrics calculation
@@ -121,7 +126,7 @@ export const AddEntryModal: React.FC<AddEntryModalProps> = ({
         <div className="modal-header">
           <div>
             <p className="eyebrow" style={{ color: '#0f6b61' }}>Time Entry &amp; Billing</p>
-            <h2>Log Work Session</h2>
+            <h2>{isEditing ? 'Edit Work Session' : 'Log Work Session'}</h2>
           </div>
           <button className="icon-btn" onClick={onClose} disabled={saving}>
             <X size={18} />
@@ -356,7 +361,9 @@ export const AddEntryModal: React.FC<AddEntryModalProps> = ({
 
           <div className="modal-footer">
             <span className="muted">
-              Auto-creates monthly tab in Google Sheet if needed.
+              {isEditing
+                ? 'Updates this entry in the "sessions" tab.'
+                : 'Saves to the "sessions" tab in Google Sheet.'}
             </span>
             <button
               type="button"
@@ -373,7 +380,13 @@ export const AddEntryModal: React.FC<AddEntryModalProps> = ({
               style={{ gap: '6px' }}
             >
               <Check size={16} />
-              {saving ? 'Saving to Sheet...' : 'Save & Append to Sheet'}
+              {saving
+                ? isEditing
+                  ? 'Updating Sheet...'
+                  : 'Saving to Sheet...'
+                : isEditing
+                  ? 'Update Session'
+                  : 'Save & Append to Sheet'}
             </button>
           </div>
         </form>

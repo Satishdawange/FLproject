@@ -32,11 +32,17 @@ interface BillsViewProps {
   onRequestPaymentStatusChange?: (request: PaymentRequest) => Promise<boolean>
   onAcceptRequest?: (bill: BillItem) => Promise<void>
   onRejectRequest?: (bill: BillItem) => Promise<void>
-  onOpenCreateChallan?: () => void
+  onOpenCreateBill?: () => void
   onRefreshBills: () => void
   isSyncing?: boolean
   selectedBillIdToOpen?: string | null
   onClearSelectedBillIdToOpen?: () => void
+  currentPage?: number
+  totalCount?: number
+  pageSize?: number
+  hasMore?: boolean
+  loadingPage?: boolean
+  onPageChange?: (page: number) => void
 }
 
 export const BillsView: React.FC<BillsViewProps> = ({
@@ -49,11 +55,17 @@ export const BillsView: React.FC<BillsViewProps> = ({
   onRequestPaymentStatusChange,
   onAcceptRequest,
   onRejectRequest,
-  onOpenCreateChallan,
+  onOpenCreateBill,
   onRefreshBills,
   isSyncing = false,
   selectedBillIdToOpen = null,
   onClearSelectedBillIdToOpen,
+  currentPage = 1,
+  totalCount = 0,
+  pageSize = 10,
+  hasMore = false,
+  loadingPage = false,
+  onPageChange,
 }) => {
   const isAdmin = userRole === 'admin'
   const isCustomer = !isAdmin
@@ -127,9 +139,29 @@ export const BillsView: React.FC<BillsViewProps> = ({
     return Array.from(set).sort()
   }, [baseBills])
 
-  // Filtered bills based on toolbar filters
+  // Filtered bills based on toolbar filters, sorted recent-first
   const filteredBills = useMemo(() => {
-    return baseBills.filter((b) => {
+    const parseDateMs = (raw?: string): number => {
+      if (!raw) return 0
+      const str = String(raw).trim()
+      if (!str) return 0
+      // Handle YYYY-MM-DD
+      const isoMatch = str.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/)
+      if (isoMatch) {
+        const t = new Date(Number(isoMatch[1]), Number(isoMatch[2]) - 1, Number(isoMatch[3])).getTime()
+        if (!Number.isNaN(t)) return t
+      }
+      // Handle DD/MM/YYYY or DD-MM-YYYY
+      const dmyMatch = str.match(/^(\d{1,2})[/-](\d{1,2})[/-](\d{4})/)
+      if (dmyMatch) {
+        const t = new Date(Number(dmyMatch[3]), Number(dmyMatch[2]) - 1, Number(dmyMatch[1])).getTime()
+        if (!Number.isNaN(t)) return t
+      }
+      const parsed = Date.parse(str.replace(',', ''))
+      return Number.isNaN(parsed) ? 0 : parsed
+    }
+
+    const filtered = baseBills.filter((b) => {
       // Status filter
       if (statusFilter !== 'All' && b.status !== statusFilter) {
         return false
@@ -149,7 +181,18 @@ export const BillsView: React.FC<BillsViewProps> = ({
 
       return true
     })
-  }, [baseBills, statusFilter, selectedClient, searchQuery])
+
+    return filtered.sort((a, b) => {
+      const primaryA = isMyInvoicesMode ? parseDateMs(a.paidOn || a.createdOn) : parseDateMs(a.createdOn)
+      const primaryB = isMyInvoicesMode ? parseDateMs(b.paidOn || b.createdOn) : parseDateMs(b.createdOn)
+      if (primaryB !== primaryA) return primaryB - primaryA
+
+      const createdDiff = parseDateMs(b.createdOn) - parseDateMs(a.createdOn)
+      if (createdDiff !== 0) return createdDiff
+
+      return String(b.billId || '').localeCompare(String(a.billId || ''))
+    })
+  }, [baseBills, statusFilter, selectedClient, searchQuery, isMyInvoicesMode])
 
   // Financial aggregates for bills
   const billMetrics = useMemo(() => {
@@ -383,7 +426,7 @@ export const BillsView: React.FC<BillsViewProps> = ({
             <span>My Assigned Bills &amp; Statements</span>
           </div>
           <p>
-            Work challans and billing statements assigned specifically to your portal user account{' '}
+            Billing statements assigned specifically to your portal user account{' '}
             <strong style={{ color: '#0f6b61' }}>
               {currentUser?.fullName || currentUser?.name || currentUser?.username}
             </strong>
@@ -607,14 +650,14 @@ export const BillsView: React.FC<BillsViewProps> = ({
             <span className="btn-text-responsive">{isSyncing ? 'Syncing...' : 'Sync Bills'}</span>
           </button>
 
-          {/* Create New Challan / Bill Trigger (Admin Only) */}
-          {isAdmin && onOpenCreateChallan && (
+          {/* Create New Bill Trigger (Admin Only) */}
+          {isAdmin && onOpenCreateBill && (
             <button
               className="primary-btn"
-              onClick={onOpenCreateChallan}
-              title="Create a new Challan & sync to Bills tab"
+              onClick={onOpenCreateBill}
+              title="Create a new Bill & sync to Bills tab"
             >
-              <Plus size={15} /> <span className="btn-text-responsive">Create Challan</span>
+              <Plus size={15} /> <span className="btn-text-responsive">Create Bill</span>
             </button>
           )}
         </div>
@@ -955,26 +998,53 @@ export const BillsView: React.FC<BillsViewProps> = ({
                   : isMyBillsMode
                     ? `There are currently no bills assigned to your user account (${currentUser?.fullName || currentUser?.username}). Contact your administrator if you need a statement.`
                     : bills.length === 0
-                      ? 'No bills have been generated yet. Open "Create Challan" and click "Sync & Download PDF" to record your first bill in Google Sheets.'
+                      ? 'No bills have been generated yet. Open "Create Bill" and click "Sync & Download PDF" to record your first bill in Google Sheets.'
                       : 'No bills match your current filter criteria.'}
               </span>
-              {isAdmin && bills.length === 0 && onOpenCreateChallan && (
+              {isAdmin && bills.length === 0 && onOpenCreateBill && (
                 <button
                   className="primary-btn"
                   style={{ marginTop: '14px' }}
-                  onClick={onOpenCreateChallan}
+                  onClick={onOpenCreateBill}
                 >
-                  <Plus size={15} /> Create First Challan Bill
+                  <Plus size={15} /> Create First Bill
                 </button>
               )}
             </div>
           )}
         </div>
 
-        <div className="table-footer">
+        <div className="table-footer" style={{ flexWrap: 'wrap', gap: '10px' }}>
           <span>
-            Showing {filteredBills.length} of {baseBills.length} {isMyInvoicesMode ? 'invoices' : 'bills'} in sheet tab &quot;Bills&quot;
+            Showing {filteredBills.length} of {baseBills.length} loaded {isMyInvoicesMode ? 'invoices' : 'bills'}
+            {totalCount > baseBills.length ? ` (${totalCount} total in sheet tab "Bills")` : ' in sheet tab "Bills"'}
           </span>
+          {onPageChange && (currentPage > 1 || hasMore || totalCount > pageSize) && (
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+              <button
+                type="button"
+                className="secondary-btn"
+                style={{ padding: '4px 10px', fontSize: '12px' }}
+                disabled={currentPage <= 1 || loadingPage}
+                onClick={() => onPageChange(currentPage - 1)}
+              >
+                Previous 10
+              </button>
+              <span style={{ fontSize: '12px', fontWeight: 600, color: '#2b3d32' }}>
+                Page {currentPage}
+                {totalCount > 0 ? ` of ${Math.max(1, Math.ceil(totalCount / pageSize))}` : ''}
+              </span>
+              <button
+                type="button"
+                className="secondary-btn"
+                style={{ padding: '4px 10px', fontSize: '12px' }}
+                disabled={!hasMore || loadingPage}
+                onClick={() => onPageChange(currentPage + 1)}
+              >
+                {loadingPage ? 'Loading...' : 'Next 10'}
+              </button>
+            </div>
+          )}
           <span style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
             <span
               style={{

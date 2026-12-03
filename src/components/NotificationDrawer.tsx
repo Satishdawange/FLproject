@@ -27,7 +27,10 @@ interface NotificationDrawerProps {
   onRejectRequest: (notif: AppNotification) => Promise<void>
   onOpenBill: (billId: string) => void
   onDismissNotification?: (id: string) => void
+  onFilterChange?: (startDate?: string, endDate?: string) => Promise<void> | void
 }
+
+type NotifTimeframe = 'today' | '7days' | 'this_month' | 'last_3months' | 'all'
 
 export const NotificationDrawer: React.FC<NotificationDrawerProps> = ({
   isOpen,
@@ -38,20 +41,81 @@ export const NotificationDrawer: React.FC<NotificationDrawerProps> = ({
   onRejectRequest,
   onOpenBill,
   onDismissNotification,
+  onFilterChange,
 }) => {
   const [processingId, setProcessingId] = useState<string | null>(null)
+  const [timeframe, setTimeframe] = useState<NotifTimeframe>('all')
+  const [loadingFilter, setLoadingFilter] = useState(false)
   const [browserPerm, setBrowserPerm] = useState<NotificationPermission>(() =>
     notificationService.getPermission()
   )
 
-  // Sort notifications Z to A (newest/most recent first based on createdAt timestamp)
+  const getDateRange = (tf: NotifTimeframe): { startDate?: string; endDate?: string } => {
+    const today = new Date()
+    const fmt = (d: Date) => {
+      const y = d.getFullYear()
+      const m = String(d.getMonth() + 1).padStart(2, '0')
+      const day = String(d.getDate()).padStart(2, '0')
+      return `${y}-${m}-${day}`
+    }
+    const todayStr = fmt(today)
+    if (tf === 'today') return { startDate: todayStr, endDate: todayStr }
+    if (tf === '7days') {
+      const d = new Date(today)
+      d.setDate(d.getDate() - 7)
+      return { startDate: fmt(d), endDate: todayStr }
+    }
+    if (tf === 'this_month') {
+      const start = new Date(today.getFullYear(), today.getMonth(), 1)
+      return { startDate: fmt(start), endDate: todayStr }
+    }
+    if (tf === 'last_3months') {
+      const start = new Date(today)
+      start.setMonth(start.getMonth() - 3)
+      return { startDate: fmt(start), endDate: todayStr }
+    }
+    return {}
+  }
+
+  const handleTimeframeSelect = async (tf: NotifTimeframe) => {
+    setTimeframe(tf)
+    if (onFilterChange) {
+      setLoadingFilter(true)
+      try {
+        const { startDate, endDate } = getDateRange(tf)
+        await onFilterChange(startDate, endDate)
+      } finally {
+        setLoadingFilter(false)
+      }
+    }
+  }
+
+  // Filter by createdAt timeframe, sort newest first, and always show recent 10
   const sortedNotifications = useMemo(() => {
-    return [...notifications].sort((a, b) => {
-      const timeA = new Date(a.createdAt || 0).getTime()
-      const timeB = new Date(b.createdAt || 0).getTime()
-      return timeB - timeA
+    const { startDate, endDate } = getDateRange(timeframe)
+    const filtered = notifications.filter((n) => {
+      if (!startDate && !endDate) return true
+      const raw = n.createdAt
+      if (!raw) return true
+      const parsed = new Date(raw)
+      if (Number.isNaN(parsed.getTime())) return true
+      const y = parsed.getFullYear()
+      const m = String(parsed.getMonth() + 1).padStart(2, '0')
+      const d = String(parsed.getDate()).padStart(2, '0')
+      const dayStr = `${y}-${m}-${d}`
+      if (startDate && dayStr < startDate) return false
+      if (endDate && dayStr > endDate) return false
+      return true
     })
-  }, [notifications])
+
+    return filtered
+      .sort((a, b) => {
+        const timeA = new Date(a.createdAt || 0).getTime()
+        const timeB = new Date(b.createdAt || 0).getTime()
+        return (Number.isNaN(timeB) ? 0 : timeB) - (Number.isNaN(timeA) ? 0 : timeA)
+      })
+      .slice(0, 10)
+  }, [notifications, timeframe])
 
   if (!isOpen) return null
 
@@ -156,9 +220,57 @@ export const NotificationDrawer: React.FC<NotificationDrawerProps> = ({
           </button>
         </div>
 
+        {/* TIMEFRAME FILTERS (Based on Created On, always shows recent 10) */}
+        <div
+          style={{
+            padding: '10px 16px',
+            borderBottom: '1px solid #e6eee8',
+            background: '#f8fbf9',
+            display: 'flex',
+            flexWrap: 'wrap',
+            gap: '6px',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+          }}
+        >
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '5px' }}>
+            {(
+              [
+                { id: 'today', label: 'Today' },
+                { id: '7days', label: 'Last 7 Days' },
+                { id: 'this_month', label: 'This Month' },
+                { id: 'last_3months', label: 'Last 3 Months' },
+                { id: 'all', label: 'All' },
+              ] as const
+            ).map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => handleTimeframeSelect(opt.id)}
+                disabled={loadingFilter}
+                style={{
+                  padding: '4px 9px',
+                  fontSize: '11.5px',
+                  fontWeight: 600,
+                  borderRadius: '999px',
+                  border: timeframe === opt.id ? '1px solid #0f6b61' : '1px solid #d5e0d9',
+                  background: timeframe === opt.id ? '#0f6b61' : '#ffffff',
+                  color: timeframe === opt.id ? '#ffffff' : '#3a4c42',
+                  cursor: 'pointer',
+                }}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+          <span style={{ fontSize: '11px', color: '#5c6f64', fontWeight: 600 }}>
+            {loadingFilter ? 'Loading...' : `Recent ${sortedNotifications.length} (max 10)`}
+          </span>
+        </div>
+
         {/* NOTIFICATIONS LIST */}
         <div className="notif-drawer-body">
-          {notifications.length === 0 ? (
+          {sortedNotifications.length === 0 ? (
             <div className="notif-empty-state">
               <div className="empty-bell-icon">
                 <CheckCircle2 size={38} color="#10b981" />

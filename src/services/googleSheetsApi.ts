@@ -14,7 +14,13 @@ export interface ApiResponse<T = unknown> {
   bills?: BillItem[]
   notifications?: AppNotification[]
   count?: number
+  totalCount?: number
+  offset?: number
+  limit?: number
+  hasMore?: boolean
   billId?: string
+  tab?: string
+  removedIds?: string[]
   data?: T
 }
 
@@ -71,12 +77,16 @@ export const googleSheetsApi = {
   },
 
   /**
-   * Fetches entries from Google Sheets (either all or specific month, strictly excluding bills)
+   * Fetches entries from Google Sheets (supports pagination with limit/offset and date-range filtering, strictly excluding bills)
    */
-  async fetchEntries(url: string, month?: string): Promise<ApiResponse<SessionEntry[]>> {
+  async fetchEntries(
+    url: string,
+    monthOrOptions?: string | { month?: string; limit?: number; offset?: number; startDate?: string; endDate?: string }
+  ): Promise<ApiResponse<SessionEntry[]>> {
+    const opts = typeof monthOrOptions === 'string' ? { month: monthOrOptions } : (monthOrOptions || {})
     const res = await callGoogleScript<SessionEntry[]>(url, {
       action: 'getEntries',
-      month,
+      ...opts,
     })
     if (res.success && Array.isArray(res.entries)) {
       res.entries = res.entries.filter((e) => {
@@ -88,7 +98,7 @@ export const googleSheetsApi = {
   },
 
   /**
-   * Appends a new session entry to Google Sheets (auto creates month tab if needed)
+   * Appends a new session entry to the single 'sessions' tab in Google Sheets
    */
   async addEntry(url: string, entry: SessionEntry): Promise<ApiResponse> {
     return callGoogleScript(url, {
@@ -98,11 +108,25 @@ export const googleSheetsApi = {
   },
 
   /**
-   * Fetches all registered bills from the 'Bills' tab in Google Sheets
+   * Updates an existing session entry in the 'sessions' tab in Google Sheets
    */
-  async getBills(url: string): Promise<ApiResponse<BillItem[]>> {
+  async updateEntry(url: string, entry: SessionEntry): Promise<ApiResponse> {
+    return callGoogleScript(url, {
+      action: 'updateEntry',
+      ...entry,
+    })
+  },
+
+  /**
+   * Fetches registered bills from the 'Bills' tab in Google Sheets (supports limit/offset pagination)
+   */
+  async getBills(
+    url: string,
+    options?: { limit?: number; offset?: number }
+  ): Promise<ApiResponse<BillItem[]>> {
     const res = await callGoogleScript<BillItem[]>(url, {
       action: 'getBills',
+      ...(options || {}),
     })
     if (res.success && Array.isArray(res.bills)) {
       res.bills = res.bills.map((b) => ({
@@ -158,12 +182,17 @@ export const googleSheetsApi = {
   },
 
   /**
-   * Fetches active notifications from Google Sheets
+   * Fetches active notifications from Google Sheets (supports limit/offset pagination & date filtering)
    */
-  async getNotifications(url: string, username?: string): Promise<ApiResponse<AppNotification[]>> {
+  async getNotifications(
+    url: string,
+    username?: string,
+    options?: { limit?: number; offset?: number; startDate?: string; endDate?: string }
+  ): Promise<ApiResponse<AppNotification[]>> {
     return callGoogleScript<AppNotification[]>(url, {
       action: 'getNotifications',
       username,
+      ...(options || {}),
     })
   },
 
