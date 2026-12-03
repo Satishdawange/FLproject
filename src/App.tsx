@@ -550,6 +550,7 @@ export default function App() {
         message: `Bill ${bill.billId} for ${bill.client} (${formatBillingPeriod(bill.selectedPeriod)}, ${formatRupees(bill.netAmount)}) was generated.`,
         createdAt: nowIso,
         status: 'active',
+        state: 'new',
       },
     ]
 
@@ -563,6 +564,7 @@ export default function App() {
         message: `A new bill ${bill.billId} (${formatBillingPeriod(bill.selectedPeriod)}, ${formatRupees(bill.netAmount)}) has been generated and assigned to you.`,
         createdAt: nowIso,
         status: 'active',
+        state: 'new',
       })
     }
 
@@ -604,6 +606,7 @@ export default function App() {
         message: `Bill ${updatedBill.billId} status changed from ${prevBill.status} to ${updatedBill.status}.`,
         createdAt: nowIso,
         status: 'active',
+        state: 'new',
       })
 
       const targetMember = (updatedBill.assignedTo || '').trim()
@@ -617,6 +620,7 @@ export default function App() {
           message: `Your bill ${updatedBill.billId} status changed from ${prevBill.status} to ${updatedBill.status}.`,
           createdAt: nowIso,
           status: 'active',
+          state: 'new',
         })
       }
 
@@ -763,6 +767,7 @@ export default function App() {
       message: `Bill ${billId} status updated to ${newStatus} (${formatRupees(newPaidAmount)}).`,
       createdAt: new Date().toISOString(),
       status: 'active',
+      state: 'new',
     }
 
     const updatedNotifs = notifications
@@ -1038,6 +1043,72 @@ export default function App() {
       return timeB - timeA
     })
   }, [bills, currentUser, isAdmin, notifications, isAssignedToCurrentCustomer])
+
+  // Mark notifications as 'viewed' in local cache and Google Sheets
+  const markNotificationsAsViewed = useCallback(
+    async (ids: string[]) => {
+      if (!ids || ids.length === 0) return
+      const idSet = new Set(ids)
+      const updated = notifications.map((n) =>
+        idSet.has(n.id) ? { ...n, state: 'viewed' as const } : n
+      )
+      saveNotificationsCache(updated, activeSheetUrl)
+
+      if (activeSheetUrl && sheetConfig.isConnected) {
+        try {
+          await googleSheetsApi.markNotificationsViewed(activeSheetUrl, ids)
+        } catch (err) {
+          console.error('Failed to mark notifications viewed:', err)
+        }
+      }
+    },
+    [notifications, activeSheetUrl, sheetConfig.isConnected]
+  )
+
+  // Trigger push notification only for 'new' notifications (never for 'viewed')
+  const pushedNotifIdsRef = useRef<Set<string>>(new Set())
+  useEffect(() => {
+    if (!currentUser) return
+    const uname = (currentUser.username || '').toLowerCase()
+    const newOnes = notifications.filter((n) => {
+      if (n.status !== 'active') return false
+      if (n.state === 'viewed') return false
+      if (pushedNotifIdsRef.current.has(n.id)) return false
+      const rec = (n.recipientUsername || '').toLowerCase()
+      if (isAdmin) return rec === 'admin'
+      return rec === uname || rec === '*'
+    })
+
+    if (newOnes.length === 0) return
+
+    newOnes.forEach((n) => {
+      pushedNotifIdsRef.current.add(n.id)
+      notificationService.sendNotification(n.title, {
+        body: n.message,
+        tag: n.id,
+        onClick: () => markNotificationsAsViewed([n.id]),
+        onClose: () => markNotificationsAsViewed([n.id]),
+      })
+    })
+  }, [notifications, currentUser, isAdmin, markNotificationsAsViewed])
+
+  // When user opens the notification bell drawer, mark all visible 'new' notifications as 'viewed'
+  useEffect(() => {
+    if (!showNotificationDrawer || !currentUser) return
+    const uname = (currentUser.username || '').toLowerCase()
+    const newIds = notifications
+      .filter((n) => {
+        if (n.status !== 'active' || n.state === 'viewed') return false
+        const rec = (n.recipientUsername || '').toLowerCase()
+        if (isAdmin) return rec === 'admin'
+        return rec === uname || rec === '*'
+      })
+      .map((n) => n.id)
+
+    if (newIds.length > 0) {
+      markNotificationsAsViewed(newIds)
+    }
+  }, [showNotificationDrawer, currentUser, isAdmin, notifications, markNotificationsAsViewed])
 
   // Auto-refresh fresh data from Google Sheets whenever portal opens / user logs in
   const hasAutoSyncedOnOpenRef = useRef(false)
@@ -1886,6 +1957,21 @@ export default function App() {
               </button>
             </>
           )}
+
+          {isWebBrowserOnly && (
+            <>
+              <p className="nav-label spaced">Mobile App</p>
+              <button
+                className="nav-item"
+                onClick={() => {
+                  setShowInstallModal(true)
+                  setMobileNavOpen(false)
+                }}
+              >
+                <Download size={17} /> Download App (iOS / Android)
+              </button>
+            </>
+          )}
         </nav>
 
         {/* Sidebar Bottom Sync Status */}
@@ -2024,7 +2110,7 @@ export default function App() {
                 title="Download / Install on Android or iOS"
               >
                 <Download size={14} />
-                <span className="btn-text-responsive">Download</span>
+                <span>Download App</span>
               </button>
             )}
 

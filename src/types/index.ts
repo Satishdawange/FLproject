@@ -130,6 +130,7 @@ export interface AppNotification {
   recipientUsername: string // 'admin' or customer username
   createdAt: string
   read?: boolean
+  state?: 'new' | 'viewed'
   status: 'active' | 'resolved' | 'dismissed'
   paymentRequest?: PaymentRequest
 }

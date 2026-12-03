@@ -82,28 +82,79 @@ class NotificationService {
   }
 
   /**
-   * Sends a browser/system notification on mobile and desktop
+   * Sends a browser/system push notification on mobile (via Service Worker) and desktop
    */
-  public sendNotification(title: string, options?: { body?: string; tag?: string; icon?: string }) {
+  public sendNotification(
+    title: string,
+    options?: {
+      body?: string
+      tag?: string
+      icon?: string
+      onClick?: () => void
+      onClose?: () => void
+    }
+  ) {
     // 1. Always play the notification sound
     this.playChime()
 
     // 2. If permitted, dispatch real browser/system notification
     if (this.isSupported() && Notification.permission === 'granted') {
+      const iconUrl = options?.icon || '/Satish_Badge.svg'
       try {
-        const notif = new Notification(title, {
-          body: options?.body,
-          tag: options?.tag,
-          icon: options?.icon || '/favicon.ico',
-          badge: '/favicon.ico',
-        })
-        notif.onclick = () => {
-          window.focus()
-          notif.close()
+        // On Android Chrome / mobile PWAs, new Notification() throws Illegal constructor;
+        // ServiceWorkerRegistration.showNotification() is required for mobile push alerts.
+        if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
+          navigator.serviceWorker.ready
+            .then((reg) => {
+              if (reg && typeof reg.showNotification === 'function') {
+                return reg.showNotification(title, {
+                  body: options?.body,
+                  tag: options?.tag,
+                  icon: iconUrl,
+                  badge: iconUrl,
+                })
+              }
+              throw new Error('No SW showNotification')
+            })
+            .catch(() => {
+              this.showWindowNotification(title, { ...options, icon: iconUrl })
+            })
+        } else {
+          this.showWindowNotification(title, { ...options, icon: iconUrl })
         }
       } catch (err) {
         console.warn('Could not display browser notification:', err)
       }
+    }
+  }
+
+  private showWindowNotification(
+    title: string,
+    options?: {
+      body?: string
+      tag?: string
+      icon?: string
+      onClick?: () => void
+      onClose?: () => void
+    }
+  ) {
+    try {
+      const notif = new Notification(title, {
+        body: options?.body,
+        tag: options?.tag,
+        icon: options?.icon || '/Satish_Badge.svg',
+        badge: options?.icon || '/Satish_Badge.svg',
+      })
+      notif.onclick = () => {
+        window.focus()
+        options?.onClick?.()
+        notif.close()
+      }
+      notif.onclose = () => {
+        options?.onClose?.()
+      }
+    } catch (err) {
+      console.warn('Window Notification fallback failed:', err)
     }
   }
 }

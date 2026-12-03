@@ -207,15 +207,25 @@ export const googleSheetsApi = {
   },
 
   /**
-   * Updates a notification status or message
+   * Updates a notification status, message, or state ('new' | 'viewed')
    */
   async updateNotification(
     url: string,
-    update: { id: string; status?: string; message?: string }
+    update: { id: string; status?: string; message?: string; state?: 'new' | 'viewed' }
   ): Promise<ApiResponse> {
     return callGoogleScript(url, {
       action: 'updateNotification',
       ...update,
+    })
+  },
+
+  /**
+   * Marks multiple notifications as 'viewed' in Google Sheets
+   */
+  async markNotificationsViewed(url: string, ids: string[]): Promise<ApiResponse> {
+    return callGoogleScript(url, {
+      action: 'markNotificationsViewed',
+      ids,
     })
   },
 

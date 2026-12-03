@@ -92,6 +92,8 @@ function handleRequest(params) {
       output = handleUpdateNotification(ss, params);
     } else if (action === 'deleteNotification') {
       output = handleDeleteNotification(ss, params.id || params.notifId);
+    } else if (action === 'markNotificationsViewed') {
+      output = handleMarkNotificationsViewed(ss, params.ids);
     } else if (action === 'init') {
       initSheet();
       output = { success: true, message: 'Initialized sheet structure.' };
@@ -977,7 +979,8 @@ function getOrCreateNotificationsSheet(ss) {
       'Message',
       'Created At',
       'Status',
-      'Payment Request Data'
+      'Payment Request Data',
+      'State'
     ];
     sheet.appendRow(headers);
     var headerRange = sheet.getRange(1, 1, 1, headers.length);
@@ -985,6 +988,11 @@ function getOrCreateNotificationsSheet(ss) {
     headerRange.setFontColor('#ffffff');
     headerRange.setFontWeight('bold');
     sheet.setFrozenRows(1);
+  } else if (sheet.getLastColumn() < 10) {
+    sheet.getRange(1, 10).setValue('State');
+    sheet.getRange(1, 10).setBackground('#0f6b61');
+    sheet.getRange(1, 10).setFontColor('#ffffff');
+    sheet.getRange(1, 10).setFontWeight('bold');
   }
   return sheet;
 }
@@ -1050,7 +1058,8 @@ function handleGetNotifications(ss, paramsOrUsername) {
       message: String(row[5] || ''),
       createdAt: createdStr,
       status: String(row[7] || 'active'),
-      paymentRequest: reqData
+      paymentRequest: reqData,
+      state: String(row[9] || 'new').trim().toLowerCase() === 'viewed' ? 'viewed' : 'new'
     });
   }
   notifs.sort(function(a, b) {
@@ -1099,7 +1108,8 @@ function handleAddNotification(ss, data) {
     data.message || '',
     data.createdAt || new Date().toISOString(),
     data.status || 'active',
-    data.paymentRequest ? (typeof data.paymentRequest === 'object' ? JSON.stringify(data.paymentRequest) : String(data.paymentRequest)) : ''
+    data.paymentRequest ? (typeof data.paymentRequest === 'object' ? JSON.stringify(data.paymentRequest) : String(data.paymentRequest)) : '',
+    data.state || 'new'
   ];
   sheet.appendRow(row);
   return { success: true, id: notifId, removedIds: removedIds };
@@ -1114,10 +1124,30 @@ function handleUpdateNotification(ss, data) {
     if (String(values[i][0]).trim() === notifId) {
       if (data.status) sheet.getRange(i + 1, 8).setValue(data.status);
       if (data.message) sheet.getRange(i + 1, 6).setValue(data.message);
+      if (data.state) sheet.getRange(i + 1, 10).setValue(data.state);
       return { success: true };
     }
   }
   return { success: false, message: 'Notification not found' };
+}
+
+function handleMarkNotificationsViewed(ss, ids) {
+  var sheet = getOrCreateNotificationsSheet(ss);
+  if (!ids || !ids.length) return { success: true, updated: 0 };
+  var idSet = {};
+  for (var k = 0; k < ids.length; k++) {
+    idSet[String(ids[k]).trim()] = true;
+  }
+  var values = sheet.getDataRange().getValues();
+  var updatedCount = 0;
+  for (var i = 1; i < values.length; i++) {
+    var rowId = String(values[i][0] || '').trim();
+    if (rowId && idSet[rowId]) {
+      sheet.getRange(i + 1, 10).setValue('viewed');
+      updatedCount++;
+    }
+  }
+  return { success: true, updated: updatedCount };
 }
 
 function handleDeleteNotification(ss, notifId) {

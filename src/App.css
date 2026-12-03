@@ -2685,6 +2685,8 @@ input::-ms-clear {
   box-shadow: var(--shadow-sm);
   display: flex;
   flex-direction: column;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .chart-card.full-width {
@@ -4806,6 +4808,13 @@ input::-ms-clear {
     gap: 6px;
   }
 
+  .top-actions {
+    width: 100%;
+    flex-wrap: wrap;
+    gap: 6px;
+    justify-content: flex-start;
+  }
+
   /* Prevent iOS auto-zoom on form focus & improve tap targets */
   input,
   select,
@@ -4910,8 +4919,34 @@ input::-ms-clear {
   }
 
   .analytics-charts-grid {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
     gap: 14px;
+  }
+
+  .chart-card {
+    padding: 14px;
+    min-width: 0;
+    max-width: 100%;
+    overflow: hidden;
+  }
+
+  .chart-header {
+    flex-wrap: wrap;
+    gap: 10px;
+  }
+
+  .bar-chart-svg-wrap,
+  .donut-chart-layout,
+  .analytics-table-wrap,
+  .day-bars-grid {
+    max-width: 100%;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .donut-chart-layout {
+    flex-direction: column;
+    align-items: center;
   }
 
   /* Native bottom-sheet feel for modals on mobile */
